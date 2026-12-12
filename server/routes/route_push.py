@@ -14,6 +14,7 @@ from fastapi import APIRouter, Header, HTTPException, Depends, Request
 from pydantic import BaseModel, Field
 
 from server.deps import _envelope, _run_qc, _queue_add_text
+from server.security import require_license_active
 import samplelib
 import engine
 
@@ -177,6 +178,9 @@ def _parse_xml_report(body: str) -> dict:
 async def push_report(
     request: Request,
     api_key: str = Depends(_require_push_api_key),
+    # 2026-10 安全审查：PACS/RIS 推送同样是「产生数据」的写接口，
+    # 必须与其它写接口一样受授权门约束 —— 否则试用到期后仍可无限质控+入库。
+    _licensed: bool = Depends(require_license_active),
 ):
     """接收 PACS/RIS 推送的报告，自动完成质控、入库、入待质控队列。
 

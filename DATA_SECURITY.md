@@ -35,8 +35,8 @@
 
 | 层级 | 措施 |
 |------|------|
-| 文件系统 | SQLite 数据库文件权限 0600（仅当前用户可读） |
-| 授权文件 | license.dat 权限 0600（仅当前用户可读） |
+| 文件系统 | SQLite 数据库文件权限 0600（仅当前用户可读；建库后由 `server/db.py` 收紧） |
+| 授权文件 | `appdata/license.json` 权限 0600（旧版 `assets/license.dat` 首次读取时自动迁移） |
 | 传输 | 本地回环通信（127.0.0.1），不经网络 |
 | 备份 | 备份文件继承原文件权限 |
 
@@ -54,8 +54,8 @@
 
 - **自动备份**：每日一次，VACUUM INTO 在线备份（不锁库）
 - **保留策略**：7 天 / 30 天 / 90 天三级轮转
-- **备份内容**：数据库文件 + 配置文件（授权、规则、RIS 配置）
-- **备份位置**：本地 `~/.local/share/xingyan_qc/backups/`
+- **备份内容**：数据库文件（qc.db，样本库已并入）+ 配置文件（`appdata/license.json`、`rules_config.json`、`ris_config.json`）
+- **备份位置**：用户数据目录下的 `backups/`（macOS：`~/Library/Application Support/星衍放射质控软件/backups/`；Windows：`%LOCALAPPDATA%\星衍放射质控软件\backups\`；Linux：`~/.local/share/星衍放射质控软件/backups/`）
 
 ## 6. 数据导出
 
@@ -80,7 +80,7 @@ GET /api/v1/export/data
 
 - **审计日志**：所有敏感操作（登录、密码修改、规则变更等）记录在审计日志
 - **导出审计日志**：`GET /api/v1/admin/audit-logs/export?format=csv`
-- **错误报告**：匿名错误上报，不含患者数据
+- **错误报告**：仅写本地 JSONL（不上传），写入前对患者标识/年龄/检查号/报告段落做脱敏
 
 ---
 

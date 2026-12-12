@@ -26,7 +26,6 @@ Windows 便携版无需安装即可替换，安装版（ReportQcSetup.exe）作�
 import datetime
 import json
 import os
-import shutil
 import sys
 import subprocess
 import threading
@@ -83,45 +82,26 @@ def local_archive_version() -> str:
         return "不可读"
 
 
-def copy_local_archive(dest: str) -> str:
-    """将本地更新包复制到缓存目录，供后续安装流程使用。"""
-    src = local_archive_path()
-    if not src:
-        raise FileNotFoundError("本地更新包不存在，请检查 QC_UPDATE_LOCAL_DIR")
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    shutil.copy2(src, dest)
-    return dest
-
-
 # 更新包最大字节数（防 tar/zip 炸弹占满磁盘，2026-08-18 H4）
 _MAX_ARCHIVE_BYTES = 800 * 1024 * 1024
+
+# ── 更新包完整性/签名策略（2026-10 安全审查修复）────────────────────
+# 原实现「没有 .sha256 / .sig 就跳过」= fail-open：攻击者控制更新源时，
+# 最简单的绕过就是不提供签名文件；而发布流水线恰好从不产出它们，等于生产
+# 环境零校验。现在改为 fail-closed：缺失即拒绝安装。
+# 仅开发/内测机可显式设 QC_UPDATE_ALLOW_UNSIGNED=1 放行（默认禁止）。
+# 注意：macOS 走 GitHub 动态 tarball（.../tarball/latest）无法附带旁挂文件，
+# 因此该通道在默认策略下不可用于正式更新 —— 需改为发布签名的 release 归档。
+_REQUIRE_SIGNED_UPDATE = os.environ.get(
+    "QC_UPDATE_ALLOW_UNSIGNED", "0").lower() not in ("1", "true", "yes")
 
 # 更新包验签公钥（Ed25519，2026-08-18 H4）：发布时用私钥对归档 SHA-256 摘要签名
 # （base64 写入 <下载URL>.sig），客户端验签通过才允许解包执行。
 # 私钥存开发机用户数据目录 ~/.medical_report_qc/update_signing_key.pem，绝不进仓库/分发物。
-# 未附带 .sig 时宽容跳过（GitHub 动态产物如源码 tarball 无法附带）。
 _UPDATE_PUBLIC_KEY_PEM = b"""-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAtOAuNx0gjxomw2d7huXN/4eFOS9k18XDo2P8dZpoxjM=
 -----END PUBLIC KEY-----
 """
-
-# 应用目录中永不触碰的项（用户私有 / 运行时 / 密钥）
-# macOS 安装器会删 assets 后再用 tarball 的 assets 覆盖（tarball 含此目录）；
-# Windows 安装器保留 assets（zip 不含 assets，里面是用户激活码/配置）。
-_MAC_EXCLUDE = {".git", ".workbuddy", "keys", "update"}
-_WIN_EXCLUDE = {".git", ".workbuddy", "keys", "update", "assets", "logs"}
-
-# macOS 需备份并恢复的用户数据（相对应用根目录）。
-# 注意：源码运行时样本库/账号库就在 assets/ 下（samplelib.py / server/db.py），
-# 而安装器会先删整个 assets/ 再用 tarball 覆盖——tarball 不含这些 *.db（被
-# .gitignore 排除），若不备份恢复，更新后用户样本库/账号库会全部丢失。
-_PRESERVE_FILES = [
-    os.path.join("assets", "license.dat"),
-    os.path.join("assets", "samples.db"),     # 样本库（用户质控结果）
-    os.path.join("assets", "qc.db"),          # 账号/科室/权限库
-    os.path.join("assets", "accounts.db"),    # 旧版账号库（兼容读取）
-]
-_PRESERVE_DIRS = ["logs"]
 
 
 def app_dir():
@@ -559,8 +539,9 @@ def download(dest, progress_cb=None, timeout=180):
                 done += len(chunk)
                 if progress_cb:
                     progress_cb(done, file_size)
-        # 离线模式下校验文件（如 .sha256 / .sig）
+        # 离线模式下必须校验完整性 + 签名（fail-closed，与在线模式同口径）
         _verify_local_checksum(dest, src)
+        _verify_local_signature(dest, src)
         return dest
 
     req = urllib.request.Request(
@@ -612,11 +593,22 @@ def download(dest, progress_cb=None, timeout=180):
     return dest
 
 
+def _discard(path):
+    """删除校验失败的更新包（删不掉也不阻断抛出）。"""
+    try:
+        os.remove(path)
+    except Exception:
+        pass
+
+
 def _verify_local_checksum(dest, src):
-    """离线模式下：若同目录下存在 <文件名>.sha256 则校验文件完整性。"""
+    """离线模式：<文件名>.sha256 必须存在且匹配（fail-closed）。"""
     sha_path = src + ".sha256"
     if not os.path.isfile(sha_path):
-        return  # 无校验文件则跳过（与在线模式一致）
+        if _REQUIRE_SIGNED_UPDATE:
+            _discard(dest)
+            raise RuntimeError("本地更新包缺少 .sha256 校验文件，已拒绝安装")
+        return
     try:
         with open(sha_path, "r", encoding="utf-8") as f:
             expected = f.read().strip().split()[0].lower()  # 支持 "hash  filename" 格式
@@ -625,29 +617,51 @@ def _verify_local_checksum(dest, src):
             for chunk in iter(lambda: f.read(65536), b""):
                 h.update(chunk)
         if h.hexdigest() != expected:
-            try:
-                os.remove(dest)
-            except Exception:
-                pass
+            _discard(dest)
             raise RuntimeError("本地更新包校验失败（sha256 不匹配）")
     except RuntimeError:
         raise
     except Exception:
-        pass  # 校验文件读取失败不阻断
+        if _REQUIRE_SIGNED_UPDATE:
+            _discard(dest)
+            raise RuntimeError("本地更新包 .sha256 无法读取，已拒绝安装")
+
+
+def _verify_local_signature(dest, src):
+    """离线模式：<文件名>.sig 必须存在并通过 Ed25519 验签（fail-closed）。"""
+    sig_path = src + ".sig"
+    if not os.path.isfile(sig_path):
+        if _REQUIRE_SIGNED_UPDATE:
+            _discard(dest)
+            raise RuntimeError("本地更新包缺少 .sig 签名文件，已拒绝安装")
+        return
+    try:
+        with open(sig_path, "r", encoding="utf-8") as f:
+            sig_b64 = f.read().strip()
+    except Exception:
+        _discard(dest)
+        raise RuntimeError("本地更新包 .sig 无法读取，已拒绝安装")
+    _verify_sig_bytes(dest, sig_b64)
 
 
 def _verify_download_sha256(dest):
-    """若发布物附带 <下载URL>.sha256 则校验文件哈希；无校验文件时跳过（宽容）。"""
+    """校验 <下载URL>.sha256；缺失即拒绝（fail-closed）。"""
     sha_url = _download_url() + ".sha256"
     try:
         req = urllib.request.Request(sha_url, headers={"User-Agent": "xingyan-qc-update"})
         with urllib.request.urlopen(req, timeout=15) as r:
             expected_raw = r.read(4096).decode("utf-8", "ignore").strip()
     except Exception:
-        return  # 无校验文件：跳过（源码 tarball 等 GitHub 动态产物）
+        if _REQUIRE_SIGNED_UPDATE:
+            _discard(dest)
+            raise RuntimeError("更新包缺少 .sha256 校验文件，已拒绝安装")
+        return
     import re as _re
     m = _re.match(r"([0-9a-fA-F]{64})", expected_raw)
     if not m:
+        if _REQUIRE_SIGNED_UPDATE:
+            _discard(dest)
+            raise RuntimeError("更新包 .sha256 内容无效，已拒绝安装")
         return
     expected = m.group(1).lower()
     h = hashlib.sha256()
@@ -655,30 +669,12 @@ def _verify_download_sha256(dest):
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     if h.hexdigest() != expected:
-        try:
-            os.remove(dest)
-        except Exception:
-            try:
-                from .log_utils import log_quiet
-            except ImportError:
-                from log_utils import log_quiet
-            log_quiet(__name__)
+        _discard(dest)
         raise RuntimeError("更新包校验失败（sha256 不匹配），已删除，请勿安装被篡改的文件")
 
 
-def _verify_update_signature(dest):
-    """若发布物附带 <下载URL>.sig（归档 SHA-256 摘要的 Ed25519 签名，base64）
-    则用内置公钥验签；不匹配抛 RuntimeError 并删除（2026-08-18 H4，防供应链投毒）。
-    无 .sig 文件时跳过（宽容：GitHub 动态产物如源码 tarball 无法附带签名）。"""
-    sig_url = _download_url() + ".sig"
-    try:
-        req = urllib.request.Request(sig_url, headers={"User-Agent": "xingyan-qc-update"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            sig_b64 = r.read(4096).decode("utf-8", "ignore").strip()
-    except Exception:
-        return
-    if not sig_b64:
-        return
+def _verify_sig_bytes(dest, sig_b64):
+    """用内置公钥对归档的 SHA-256 摘要做 Ed25519 验签；失败即删除并抛错。"""
     h = hashlib.sha256()
     with open(dest, "rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
@@ -686,18 +682,34 @@ def _verify_update_signature(dest):
     try:
         from cryptography.hazmat.primitives import serialization
         pub = serialization.load_pem_public_key(_UPDATE_PUBLIC_KEY_PEM)
-        sig = base64.b64decode(sig_b64)
-        pub.verify(sig, h.digest())
+        pub.verify(base64.b64decode(sig_b64), h.digest())
     except Exception:
-        try:
-            os.remove(dest)
-        except Exception:
-            try:
-                from .log_utils import log_quiet
-            except ImportError:
-                from log_utils import log_quiet
-            log_quiet(__name__)
+        _discard(dest)
         raise RuntimeError("更新包签名校验失败，已删除，请勿安装来源不明的文件")
+
+
+def _verify_update_signature(dest):
+    """校验 <下载URL>.sig（归档 SHA-256 摘要的 Ed25519 签名，base64）。
+
+    fail-closed：拿不到签名文件即拒绝安装。原实现「无 .sig 就跳过」使攻击者
+    只需不提供签名即可绕过全部校验。
+    """
+    sig_url = _download_url() + ".sig"
+    try:
+        req = urllib.request.Request(sig_url, headers={"User-Agent": "xingyan-qc-update"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            sig_b64 = r.read(4096).decode("utf-8", "ignore").strip()
+    except Exception:
+        if _REQUIRE_SIGNED_UPDATE:
+            _discard(dest)
+            raise RuntimeError("更新包缺少 .sig 签名文件，已拒绝安装")
+        return
+    if not sig_b64:
+        if _REQUIRE_SIGNED_UPDATE:
+            _discard(dest)
+            raise RuntimeError("更新包 .sig 内容为空，已拒绝安装")
+        return
+    _verify_sig_bytes(dest, sig_b64)
 
 
 def make_installer(app_dir_path, archive_path):

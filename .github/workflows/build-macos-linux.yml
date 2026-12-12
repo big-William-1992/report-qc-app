@@ -55,6 +55,10 @@ jobs:
           with open("assets/build_info.json","w",encoding="utf-8") as f:
               json.dump(info,f,ensure_ascii=False,indent=2)
           PY
+      - name: 前端 bundle 与模块同步检查（阻断）
+        # app.bundle.js 必须由 tools/rebuild_bundle.py 从 modules/*.js 生成；
+        # 手工拼接漏剥 import/export 会让经典脚本直接 SyntaxError。
+        run: python3 tools/rebuild_bundle.py --check
       - name: Build app (PyInstaller → dist/报告质控软件.app)
         run: python -m PyInstaller build/report_qc.spec --noconfirm --clean
       - name: Verify bundle (OCR 模型 + server + web 前端, 非阻断)
@@ -159,25 +163,25 @@ jobs:
         run: |
           APPDIR="dist/星衍AI放射质控.AppDir"
           mkdir -p "$APPDIR"
-          cp -a "dist/报告质控软件/." "$APDIR/"
-          cat > "$APDIR/星衍AI放射质控.desktop" <<'EOS'
+          cp -a "dist/报告质控软件/." "$APPDIR/"
+          cat > "$APPDIR/星衍AI放射质控.desktop" <<'EOS'
           [Desktop Entry]
           Type=Application
           Name=星衍AI放射质控
           Exec=报告质控软件
           Categories=Utility;
           EOS
-          cat > "$APDIR/AppRun" <<'EOS'
+          cat > "$APPDIR/AppRun" <<'EOS'
           #!/bin/bash
           HERE="$(dirname "$(readlink -f "${0}")")"
           export PYWEBVIEW_BACKEND="${PYWEBVIEW_BACKEND:-gtk}"
           exec "$HERE/报告质控软件" "$@"
           EOS
-          chmod +x "$APDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
           curl -fsSL -o linuxdeploy.AppImage \
             https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy.AppImage
-          ./linuxdeploy.AppImage --appimage-extract-and-run --appdir "$APDIR" --output appimage
+          ./linuxdeploy.AppImage --appimage-extract-and-run --appdir "$APPDIR" --output appimage
           mv 星衍AI放射质控-*.AppImage "星衍AI放射质控-${{ env.APP_VERSION }}.AppImage"
       - name: GPG sign (detached)
         if: ${{ secrets.LINUX_GPG_KEY != '' }}

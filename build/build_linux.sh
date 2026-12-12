@@ -53,7 +53,20 @@ fi
 
 echo "▶ 生成 AppImage"
 "$LDEPLOY" --appdir "$APPDIR" --output appimage
+
+# linuxdeploy 把 AppImage 产在工作目录（不是 dist/）。之前直接把 OUT 指向
+# dist/，sign 分支会因找不到文件而失败。
+PRODUCED=$(ls -1 星衍AI放射质控-*.AppImage 2>/dev/null | head -1 || true)
 OUT="dist/星衍AI放射质控-$(uname -m).AppImage"
+if [ -n "$PRODUCED" ]; then
+  mv "$PRODUCED" "$OUT"
+elif [ -f "$OUT" ]; then
+  :  # 某些 linuxdeploy 版本会直接写 dist/
+else
+  echo "✗ 未找到 linuxdeploy 产物（星衍AI放射质控-*.AppImage）" >&2
+  exit 1
+fi
+echo "  产物: $OUT"
 
 if [ "${1:-}" = "sign" ]; then
   echo "▶ GPG 分离签名"

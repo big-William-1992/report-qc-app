@@ -5,7 +5,7 @@
 
 ---
 
-## v4.3.6 (2026-09-12)
+## v4.3.6 (2026-09-13)
 
 ### 新增 (Added)
 - **订单管理** (`server/models.py` + `server/main.py`)：Order SQLAlchemy 模型，支持订单创建/确认/取消/退款，CSV/JSON 导出
@@ -26,11 +26,10 @@
 - **侧边栏版本显示**：静态 v1.0 → 动态加载当前版本号
 
 ### 环境变量新增
-- `QC_ERROR_REPORT_ENABLED`：是否启用错误报告（默认 true）
-- `QC_ERROR_REPORT_URL`：错误报告上传地址（空则仅本地存储）
+- `QC_ERROR_REPORT_ENABLED`：本地错误报告开关（仅写本地 JSONL，未实现远程上传）
 
 ### 测试 (Test)
-- 全项目 389 测试通过，ruff 致命规则全绿
+- 全项目 399 收集 / 389 通过 / 10 跳过，ruff 致命规则全绿
 
 ---
 
@@ -56,7 +55,7 @@
 - `QC_FLOATING_LICENSE` / `QC_FLOATING_SEATS` / `QC_FLOATING_DEPT_ID` / `QC_FLOATING_HEARTBEAT_DIR`
 
 ### 测试 (Test)
-- 全项目 389 测试通过，ruff 致命规则全绿
+- 全项目 399 收集 / 389 通过 / 10 跳过，ruff 致命规则全绿
 
 ---
 

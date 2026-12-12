@@ -70,9 +70,10 @@ async function gateCreate() {
       setGateErr('glErr', d.message || '注册成功，请用新账号登录');
       return;
     }
-    AUTH.token = d.data.token; AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
+    // 令牌已由服务端写入 httpOnly Cookie，前端不再保存
+    AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
     AUTH.role  = d.data.role || 'doctor';
-    localStorage.setItem('xy-token', AUTH.token);
+    localStorage.removeItem('xy-token');
     localStorage.setItem('xy-emp', AUTH.empId);
     localStorage.setItem('xy-name', AUTH.name);
     localStorage.setItem('xy-role', AUTH.role);
@@ -143,9 +144,10 @@ async function gateLogin() {
     });
     const d = await res.json();
     if (!d.ok) throw new Error(d.message || '登录失败');
-    AUTH.token = d.data.token; AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
+    // 令牌已由服务端写入 httpOnly Cookie，前端不再保存
+    AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
     AUTH.role  = d.data.role || 'doctor';
-    localStorage.setItem('xy-token', AUTH.token);
+    localStorage.removeItem('xy-token');
     localStorage.setItem('xy-emp', AUTH.empId);
     localStorage.setItem('xy-name', AUTH.name);
     localStorage.setItem('xy-role', AUTH.role);
@@ -255,11 +257,20 @@ async function bootstrapGate() {
     maybeShowOnboarding();
     return;
   }
-  // 已有登录态：跳过登录步骤直接进入
-  if (AUTH.token && status.account_count > 0) {
-    showGate(false); refreshUserUI(); applyRoleUI(); updateTrialBanner(status);
-    maybeShowOnboarding();
-    return;
+  // 已有登录态：Cookie 是 httpOnly 的，JS 读不到，必须问服务端「我是谁」
+  if (status.account_count > 0) {
+    try {
+      const r = await apiFetch('/api/v1/accounts/me');
+      const me = await r.json();
+      if (me && me.ok && me.data) {
+        AUTH.empId = me.data.emp_id || AUTH.empId;
+        AUTH.name = me.data.name || AUTH.name;
+        AUTH.role = me.data.role || AUTH.role;
+        showGate(false); refreshUserUI(); applyRoleUI(); updateTrialBanner(status);
+        maybeShowOnboarding();
+        return;
+      }
+    } catch (e) { /* 未登录或 Cookie 失效 → 继续走登录闸门 */ }
   }
   showGate(true);
   if (!status.disclaimer_accepted) { gateShow('disclaimer'); loadDisclaimer(); return; }
@@ -354,11 +365,14 @@ document.addEventListener('click', () => {
   if (m) m.style.display = 'none';
 });
 
-function logout() {
+async function logout() {
+  // 会话令牌在 httpOnly Cookie 里，必须让服务端清除
+  try { await apiFetch('/api/v1/accounts/logout', { method: 'POST' }); } catch (e) { /* 忽略 */ }
   localStorage.removeItem('xy-token');
   localStorage.removeItem('xy-emp');
   localStorage.removeItem('xy-name');
-  AUTH.token = ''; AUTH.empId = ''; AUTH.name = '';
+  localStorage.removeItem('xy-role');
+  AUTH.token = ''; AUTH.empId = ''; AUTH.name = ''; AUTH.role = '';
   location.reload();
 }
 function openActivateFromSettings() {

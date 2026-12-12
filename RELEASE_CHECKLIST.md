@@ -71,6 +71,10 @@ python -m pytest -q
 # 2. Ruff 致命规则（必须全绿）
 ruff check --select E9,F63,F7,F821,F822,F811,F401,F702,B018 src/ server/
 
+# 2.1 前端 bundle 必须与 modules/*.js 同步（阻断）
+# 手工拼接漏剥 import/export 会让经典脚本直接 SyntaxError，整个界面打不开。
+python tools/rebuild_bundle.py --check
+
 # 3. 依赖安全扫描
 pip-audit -r requirements.txt
 
@@ -310,6 +314,9 @@ git push origin :refs/tags/v4.3.6
 □ USER_GUIDE.md 已更新（如影响用户）
 □ 测试全绿（python -m pytest -q）
 □ Ruff 全绿（ruff check --select E9,F63,F7,F821,F822,F811,F401,F702,B018）
+□ 前端 bundle 与 modules 同步（python tools/rebuild_bundle.py --check）
+□ 分发物不含 assets/qc.db、license.dat、ris_config.json、db_dump.txt（打包白名单见 build/report_qc.spec）
+□ 发布资产附带 .sha256 与 .sig（客户端更新为 fail-closed，缺失会被拒绝）
 □ 手动验收通过（核心功能 + 安全）
 □ Windows 打包通过
 □ macOS 打包通过

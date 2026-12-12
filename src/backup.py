@@ -68,72 +68,112 @@ def backup_dir() -> str:
 # ─── 备份核心 ──────────────────────────────────────────
 
 def _database_files() -> list[tuple[str, str]]:
-    """扫描需要备份的数据库文件。返回 (相对标签, 绝对路径) 列表。"""
-    from samplelib import db_path as _sample_db
-    from server.db import get_db_path as _qc_db
+    """扫描需要备份的数据库文件。返回 (标签, 绝对路径) 列表。
 
-    db_root = os.path.dirname(_sample_db())
+    2026-10 修复：原实现 `from server.db import get_db_path` 引用了一个不存在的
+    函数（server/db.py 只有 get_db / init_db），ImportError 被吞掉后 qc.db
+    永远不进备份，还会被错贴成 samples.db 标签。
+    样本库早已并入 qc.db（见 samplelib.db_path 的说明），这里以它为准。
+    """
+    import samplelib
+
+    qc_db = os.path.abspath(samplelib.db_path())
+    db_root = os.path.dirname(qc_db)
+
     pairs: list[tuple[str, str]] = []
+    if os.path.isfile(qc_db):
+        pairs.append(("qc.db", qc_db))
 
-    # 样本库
-    sample_db = _sample_db()
-    if os.path.isfile(sample_db):
-        pairs.append(("samples.db", sample_db))
-
-    # 质控/账号库
-    try:
-        qc_db = _qc_db()
-        if os.path.isfile(qc_db):
-            pairs.append(("qc.db", qc_db))
-    except Exception:
-        # qc.db 可能不存在（未初始化时）
-        pass
-
-    # 旧版账号库（兼容）
-    accounts_db = os.path.join(db_root, "accounts.db")
-    if os.path.isfile(accounts_db):
-        pairs.append(("accounts.db", accounts_db))
+    # 旧版独立库：只在历史安装里存在，存在就一并备份
+    for legacy in ("samples.db", "accounts.db"):
+        p = os.path.join(db_root, legacy)
+        if os.path.isfile(p):
+            pairs.append((legacy, p))
 
     return pairs
 
 
 def _config_files() -> list[tuple[str, str]]:
-    """扫描需要备份的配置文件。"""
-    try:
-        import app_paths
-        base = app_paths.frozen_resource_dir()
-    except ImportError:
-        base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    assets = os.path.join(base, "assets")
+    """扫描需要备份的配置文件。
+
+    授权文件以 appdata/license.json 为准 —— 服务端闸门读的就是它
+    （2026-10 起 src/license_utils.py 也写同一份）。旧版 assets/license.dat
+    若还在，一并备份。
+    """
+    import paths as _paths
 
     files: list[tuple[str, str]] = []
-    for fname in ("license.dat", "rules_config.json", "ris_config.json"):
-        fp = os.path.join(assets, fname)
+
+    license_json = os.path.join(_paths.user_data_dir(), "license.json")
+    if os.path.isfile(license_json):
+        files.append(("license.json", license_json))
+
+    license_dat = os.path.join(_paths.assets_dir(), "license.dat")
+    if os.path.isfile(license_dat):
+        files.append(("license.dat", license_dat))
+
+    for fname in ("rules_config.json", "ris_config.json"):
+        fp = os.path.join(_paths.assets_dir(), fname)
         if os.path.isfile(fp):
             files.append((fname, fp))
     return files
 
 
+def _sqlite_backup(src_path: str, dest_path: str) -> None:
+    """用 SQLite 在线备份 API 复制数据库（WAL 安全，不锁死长时间）。
+
+    比 shutil.copy2 可靠：直接拷贝运行中的 WAL 库可能得到不一致快照。
+    """
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    src_conn = sqlite3.connect(src_path, timeout=30)
+    try:
+        dest_conn = sqlite3.connect(dest_path, timeout=30)
+        try:
+            src_conn.backup(dest_conn)
+        finally:
+            dest_conn.close()
+    finally:
+        src_conn.close()
+
+
+def _integrity_ok(db_path: str) -> bool:
+    try:
+        conn = sqlite3.connect(db_path, timeout=30)
+        try:
+            row = conn.execute("PRAGMA integrity_check").fetchone()
+            return bool(row and row[0] == "ok")
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
 def _vacuum_into(src_path: str, dest_path: str) -> bool:
-    """SQLite VACUUM INTO 在线备份（不锁库，WAL 安全）。"""
+    """SQLite VACUUM INTO 在线备份（不锁库，WAL 安全）。
+
+    VACUUM INTO 的目标是 SQL 字面量，路径里的单引号必须转义；备份后跑一次
+    integrity_check，避免把损坏文件当成成功。VACUUM 不可用时退回 backup API
+    （仍然是 SQLite 自己保证一致性，不用裸 copy）。
+    """
     try:
         conn = sqlite3.connect(src_path, timeout=30)
-        conn.execute(f"VACUUM INTO '{dest_path}'")
-        conn.close()
-        return os.path.isfile(dest_path)
+        try:
+            escaped = dest_path.replace("'", "''")
+            conn.execute(f"VACUUM INTO '{escaped}'")
+        finally:
+            conn.close()
+        return _integrity_ok(dest_path)
     except Exception:
         try:
-            import logger as _lm
-            _lm.log_error("backup._vacuum_into",
-                           f"VACUUM INTO failed: {src_path} -> {dest_path}",
-                           exc=None)
+            _sqlite_backup(src_path, dest_path)
+            return _integrity_ok(dest_path)
         except Exception:
-            pass
-        # 回退：直接文件复制
-        try:
-            shutil.copy2(src_path, dest_path)
-            return os.path.isfile(dest_path)
-        except Exception:
+            try:
+                import logger as _lm
+                _lm.log_error("backup._vacuum_into",
+                              f"VACUUM INTO/backup API 均失败: {src_path} -> {dest_path}")
+            except Exception:
+                pass
             return False
 
 
@@ -191,34 +231,54 @@ def run_backup() -> dict[str, Any]:
 
 
 def prune_backups() -> int:
-    """按保留策略清理过期备份。返回清理数量。"""
+    """按 7/30/90 三级轮转清理过期备份，返回删除数量。
+
+    真正的 GFS 语义（DATA_SECURITY.md §5 承诺的「三级轮转」）：
+      - 最近一档（默认 7 天）   ：全部保留
+      - 中间日档（默认 30 天）  ：每天只保留最新一份
+      - 中间周档（默认 90 天）  ：每周只保留最新一份
+      - 超过最长档（默认 90 天）：删除
+
+    原实现只要 age ≤ 任一档就保留，等价于「单一 90 天保留」，没有分级。
+    """
     bdir = backup_dir()
-    keep = _keep_days()
+    keep = _keep_days() or [7, 30, 90]
+    daily_days = keep[0]
+    weekly_days = keep[1] if len(keep) > 1 else daily_days
+    max_days = keep[-1]
     now = datetime.datetime.now()
     removed = 0
 
+    buckets: dict[str, list[tuple[datetime.datetime, str]]] = {}
     for fname in os.listdir(bdir):
         fpath = os.path.join(bdir, fname)
-        if not os.path.isfile(fpath):
+        if not os.path.isfile(fpath) or fname.startswith("last_backup"):
             continue
-        if fname.startswith("last_backup"):
-            continue  # 保留状态文件
-
         try:
             mtime = datetime.datetime.fromtimestamp(os.path.getmtime(fpath))
         except (OSError, ValueError):
             continue
 
-        age_days = (now - mtime).days
+        age = (now - mtime).days
+        if age <= daily_days:
+            continue  # 最近一档：全留
+        if age > max_days:
+            try:
+                os.remove(fpath)
+                removed += 1
+            except OSError:
+                pass
+            continue
 
-        # 判断是否需要删除：不在任何保留期内且超过最长保留期
-        should_keep = False
-        for kd in keep:
-            if age_days <= kd:
-                should_keep = True
-                break
+        if age <= weekly_days:
+            bucket = mtime.strftime("%Y-%m-%d")   # 每天一份
+        else:
+            bucket = mtime.strftime("%Y-W%W")     # 每周一份
+        buckets.setdefault(bucket, []).append((mtime, fpath))
 
-        if not should_keep:
+    for items in buckets.values():
+        items.sort(reverse=True)                  # 新的在前
+        for _, fpath in items[1:]:
             try:
                 os.remove(fpath)
                 removed += 1
@@ -270,6 +330,37 @@ def get_backup_status() -> dict[str, Any]:
     }
 
 
+def _restore_target(backup_name: str):
+    """备份文件名 -> 真实恢复目标。返回 (kind, dest)，无法识别时 (None, None)。
+
+    2026-10 修复：原实现把数据库恢复到 `frozen_resource_dir()/assets/<name>`，
+    但真实库在 samplelib.db_path()（冻结态是 exe 同级的 qc.db），恢复写到了
+    没人读的位置，等于没恢复。
+    """
+    import paths as _paths
+    import samplelib
+
+    live_db = os.path.abspath(samplelib.db_path())
+    db_root = os.path.dirname(live_db)
+
+    if backup_name.startswith("qc.db"):
+        return ("db", live_db)
+    if backup_name.startswith("samples.db"):
+        # 旧版独立样本库：与当前库同目录
+        return ("db", os.path.join(db_root, "samples.db"))
+    if backup_name.startswith("accounts.db"):
+        return ("db", os.path.join(db_root, "accounts.db"))
+
+    if backup_name.startswith("license.json"):
+        return ("file", os.path.join(_paths.user_data_dir(), "license.json"))
+    if backup_name.startswith("license.dat"):
+        return ("file", os.path.join(_paths.assets_dir(), "license.dat"))
+    if backup_name.startswith(("rules_config.json", "ris_config.json")):
+        return ("file", os.path.join(_paths.assets_dir(), backup_name))
+
+    return (None, None)
+
+
 def restore_backup(backup_name: str) -> dict[str, Any]:
     """从备份文件恢复。返回结果摘要。"""
     bdir = backup_dir()
@@ -278,56 +369,20 @@ def restore_backup(backup_name: str) -> dict[str, Any]:
     if not os.path.isfile(src):
         return {"ok": False, "error": f"备份文件不存在: {backup_name}"}
 
-    result: dict[str, Any] = {"ok": True, "restored": [], "errors": []}
+    kind, dest = _restore_target(backup_name)
+    if not dest:
+        return {"ok": False, "error": f"无法识别的备份文件: {backup_name}"}
 
-    # 判断文件类型
-    if ".db" in backup_name:
-        # 数据库文件
-        try:
-            import app_paths
-            base = app_paths.frozen_resource_dir()
-            assets = os.path.join(base, "assets")
-        except ImportError:
-            assets = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
-
-        # 根据文件名推断目标路径
-        dest = None
-        for known in ("samples.db", "qc.db", "accounts.db"):
-            if backup_name.startswith(known):
-                dest = os.path.join(assets, known)
-                break
-
-        if dest is None:
-            # 尝试从文件名提取
-            dest = os.path.join(assets, backup_name)
-
-        try:
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            # 数据库恢复：直接复制（VACUUM INTO 保证一致性）
-            shutil.copy2(src, dest)
-            result["restored"].append({"from": backup_name, "to": dest})
-        except Exception as e:
-            result["errors"].append(f"恢复失败: {e}")
-            result["ok"] = False
-    else:
-        # 配置文件
-        try:
-            import app_paths
-            base = app_paths.frozen_resource_dir()
-            assets = os.path.join(base, "assets")
-        except ImportError:
-            assets = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
-
-        dest = os.path.join(assets, backup_name)
-        try:
+    try:
+        if kind == "db":
+            # 用 SQLite 在线备份 API 写回：直接 copy2 覆盖运行中的库会与 WAL 冲突
+            _sqlite_backup(src, dest)
+        else:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(src, dest)
-            result["restored"].append({"from": backup_name, "to": dest})
-        except Exception as e:
-            result["errors"].append(f"恢复失败: {e}")
-            result["ok"] = False
-
-    return result
+        return {"ok": True, "restored": [{"from": backup_name, "to": dest}], "errors": []}
+    except Exception as e:
+        return {"ok": False, "restored": [], "errors": [f"恢复失败: {e}"]}
 
 
 # ─── 后台调度器 ──────────────────────────────────────────

@@ -16,6 +16,7 @@ import datetime
 import json
 import os
 import platform
+import re
 import sys
 import traceback
 from typing import Optional
@@ -27,7 +28,45 @@ except Exception:
 
 _REPORT_ENABLED = os.environ.get("QC_ERROR_REPORT_ENABLED", "true").lower() not in (
     "0", "false", "no")
-_REMOTE_URL = os.environ.get("QC_ERROR_REPORT_URL", "").strip()
+
+# 上报内容只落本地，不做远程上传（原 QC_ERROR_REPORT_URL 从未实现，已移除）。
+
+# 需要整体抹掉的模式。注意：这是「减少误存」而不是强匿名化 —— 错误上报只应
+# 记录异常本身，调用方不要往 context 里塞报告正文。
+_SCRUB_PATTERNS = [
+    re.compile(r"(姓名|患者姓名|病人姓名)\s*[:：]\s*\S+"),
+    re.compile(r"(男|女)[性]?\s*[,，]?\s*\d{0,3}\s*岁"),
+    re.compile(r"\b\d{1,3}\s*岁"),
+    re.compile(r"(patient_id|name|exam_no|accession)\s*[=:]\s*\S+", re.I),
+    re.compile(r"(检查号|住院号|门诊号|病案号)\s*[:：]?\s*\S+"),
+    re.compile(r"(影像所见|检查所见|诊断意见|诊断印象)\s*[:：].*", re.S),
+]
+
+# 明确不允许进入上报的 context 键（报告正文/患者标识）
+_BLOCKED_KEYS = {
+    "patient", "patient_id", "report", "report_text", "message_full",
+    "content", "findings", "impression", "text",
+}
+
+
+def _scrub(text, max_len: int = 500) -> str:
+    """抹掉患者标识/年龄/检查号/报告段落，并按长度截断。"""
+    if text is None:
+        return ""
+    out = str(text)
+    for pat in _SCRUB_PATTERNS:
+        out = pat.sub("[已脱敏]", out)
+    return out[:max_len]
+
+
+def _safe_context(context: dict, max_len: int = 200) -> dict:
+    """context 只保留白名单之外的普通键，字符串值统一脱敏。"""
+    out = {}
+    for k, v in (context or {}).items():
+        if str(k).lower() in _BLOCKED_KEYS:
+            continue
+        out[k] = _scrub(v, max_len) if isinstance(v, str) else v
+    return out
 
 
 def _local_dir() -> str:
@@ -46,14 +85,8 @@ def _local_file(ts: Optional[str] = None) -> str:
 
 
 def _safe_summary(exc: BaseException, max_len: int = 500) -> str:
-    """异常摘要，截断至 max_len，去掉患者数据特征字段。"""
-    msg = str(exc)
-    # 简单脱敏：去掉形如"姓名:" 后的内容
-    for label in ("姓名", "患者", "patient", "name=", "patient_id="):
-        idx = msg.find(label)
-        if idx >= 0:
-            msg = msg[:idx] + "..."
-    return msg[:max_len]
+    """异常摘要，脱敏后截断至 max_len。"""
+    return _scrub(exc, max_len)
 
 
 def report_exception(exc: BaseException, where: str = "", **context) -> None:
@@ -64,7 +97,8 @@ def report_exception(exc: BaseException, where: str = "", **context) -> None:
     if not _REPORT_ENABLED:
         return
     tb = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
-    frames = [(f.filename, f.lineno, f.name) for f in tb[-5:]]
+    # 只保留文件名（不落本机绝对路径 —— 那会泄露用户名/目录结构）
+    frames = [(os.path.basename(f.filename), f.lineno, f.name) for f in tb[-5:]]
     entry = {
         "ts": datetime.datetime.now().isoformat(timespec="seconds"),
         "version": APP_VERSION,
@@ -74,7 +108,7 @@ def report_exception(exc: BaseException, where: str = "", **context) -> None:
         "error_type": type(exc).__name__,
         "error_msg": _safe_summary(exc),
         "frames": frames,
-        "context": {k: v for k, v in context.items() if k not in ("patient", "report_text")},
+        "context": _safe_context(context),
     }
     try:
         fname = _local_file()
@@ -95,8 +129,8 @@ def report_info(message: str, where: str = "", **context) -> None:
         "python": platform.python_version(),
         "where": where or "",
         "level": "info",
-        "message": message[:500],
-        "context": {k: v for k, v in context.items()},
+        "message": _scrub(message, 500),
+        "context": _safe_context(context),
     }
     try:
         fname = _local_file()
@@ -149,7 +183,6 @@ def get_stats() -> dict:
         pass
     return {
         "enabled": _REPORT_ENABLED,
-        "remote_url": _REMOTE_URL,
         "local_dir": d,
         "total_report_files": total_files,
         "recent_errors": total_errors,

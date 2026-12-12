@@ -18,10 +18,14 @@ OCR 能力可选：在运行节点额外安装
 
 ## 鉴权
 
-- **内网 / 可信网段**：写操作（创建账号、改规则、写/删样本）带 `X-Emp-Id: <工号>` 头即可。
-- **公网**：先 `POST /api/v1/accounts/login` 拿 `token`，后续请求带
-  `Authorization: Bearer <token>`。token 为 HMAC-SHA256 签名（无需数据库，
-  服务端用 `QC_API_SECRET` 环境变量校验，默认 `change-me-in-prod`，**生产务必改**）。
+- **内网 / 可信网段**：写操作（创建账号、改规则、写/删样本）带 `X-Emp-Id: <工号>` 头即可
+  （仅回环地址接受该头；远程访问必须用 Bearer/Cookie）。
+- **公网**：先 `POST /api/v1/accounts/login` 拿会话，后续请求自动携带
+  **httpOnly Cookie**（`xy_token`，`SameSite=Strict`，JS 读不到）。
+  脚本/推送客户端仍可用 `Authorization: Bearer <token>`。
+- token 为 HMAC-SHA256 签名（无需数据库）。密钥优先取 `QC_API_SECRET` 环境变量；
+  未设置时自动生成随机密钥并落盘到 `appdata/qc_secret.key`（0600）。
+  **非本机监听（如 `--host 0.0.0.0`）必须显式设置 `QC_API_SECRET`，否则启动失败**。
 - 读操作（`/qc/check`、`/qc/rules` GET、`/samples` GET、`/stats/*`）默认开放（纯计算/只读）。
 
 ## 关键端点

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>M3E 组件试点 · 星衍AI放射质控</title>
+  <link rel="stylesheet" href="css/style.css?v=20260910" />
+  <style>
+    body { background: var(--body-bg); }
+    .m3e-page { max-width: 920px; margin: 0 auto; padding: 32px 24px 64px; }
+    .m3e-head h1 { font-size: 22px; margin: 0 0 6px; color: var(--text-primary); }
+    .m3e-head p { margin: 0 0 22px; font-size: 13px; line-height: 1.75; color: var(--text-secondary); }
+    .m3e-card {
+      background: #fff; border-radius: 24px; padding: 20px 22px; margin-bottom: 16px;
+      box-shadow: var(--shadow-sm); border: 1px solid var(--header-border);
+    }
+    .m3e-card h2 { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin: 0 0 14px; letter-spacing: .3px; }
+    .m3e-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .m3e-row + .m3e-row { margin-top: 14px; }
+    .m3e-opt { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-primary); }
+    .m3e-note { font-size: 12px; color: var(--text-muted); line-height: 1.9; }
+    .m3e-note code { background: #f1f4f9; padding: 2px 6px; border-radius: 5px; font-size: 11.5px; }
+  </style>
+</head>
+<body>
+<m3e-theme color="#2d6cdf" variant="tonal-spot" scheme="light" contrast="standard">
+<div class="m3e-page">
+
+  <div class="m3e-head">
+    <h1>M3E 组件试点</h1>
+    <p>
+      组件库已通过 <code>web/static/js/vendor/m3e.bundle.js</code>（经典脚本，1.55 MB）在本地加载，
+      与现有界面共用同一套静态资源与 file:// 加载规则。本页只做验证，不参与业务逻辑。
+    </p>
+  </div>
+
+  <div class="m3e-card">
+    <h2>操作按钮 · 主色 #2d6cdf 生成的 Material 调色板</h2>
+    <div class="m3e-row">
+      <m3e-button variant="filled"><m3e-icon name="play_arrow"></m3e-icon>运行质控</m3e-button>
+      <m3e-button variant="tonal"><m3e-icon name="save"></m3e-icon>存入样本库</m3e-button>
+      <m3e-button variant="outlined"><m3e-icon name="download"></m3e-icon>导出报表</m3e-button>
+      <m3e-button variant="text">取消</m3e-button>
+    </div>
+    <div class="m3e-row">
+      <m3e-icon-button variant="filled"><m3e-icon name="search"></m3e-icon></m3e-icon-button>
+      <m3e-icon-button variant="tonal"><m3e-icon name="filter_alt"></m3e-icon></m3e-icon-button>
+      <m3e-icon-button variant="outlined"><m3e-icon name="refresh"></m3e-icon></m3e-icon-button>
+      <m3e-icon-button variant="standard"><m3e-icon name="settings"></m3e-icon></m3e-icon-button>
+    </div>
+  </div>
+
+  <div class="m3e-card">
+    <h2>严重度筛选 · Chip 与分段按钮</h2>
+    <div class="m3e-row">
+      <m3e-filter-chip-set>
+        <m3e-filter-chip selected>严重 <span>3</span></m3e-filter-chip>
+        <m3e-filter-chip selected>警告 <span>5</span></m3e-filter-chip>
+        <m3e-filter-chip>提示 <span>2</span></m3e-filter-chip>
+      </m3e-filter-chip-set>
+    </div>
+    <div class="m3e-row">
+      <m3e-button-group variant="connected">
+        <m3e-button variant="tonal" shape="square">全部</m3e-button>
+        <m3e-button variant="tonal" shape="square">待复核</m3e-button>
+        <m3e-button variant="tonal" shape="square">已修正</m3e-button>
+      </m3e-button-group>
+    </div>
+  </div>
+
+  <div class="m3e-card">
+    <h2>设置项 · 持续监听与自动修正</h2>
+    <div class="m3e-row">
+      <label class="m3e-opt"><m3e-switch checked></m3e-switch>剪贴板监听</label>
+      <label class="m3e-opt"><m3e-switch></m3e-switch>同音错字自动修正</label>
+      <label class="m3e-opt"><m3e-checkbox checked></m3e-checkbox>入库前脱敏</label>
+    </div>
+  </div>
+
+  <div class="m3e-card">
+    <h2>反馈与进度</h2>
+    <div class="m3e-row">
+      <m3e-button variant="filled">
+        <m3e-dialog-trigger for="qcDlg">查看质控说明</m3e-dialog-trigger>
+      </m3e-button>
+      <m3e-circular-progress-indicator></m3e-circular-progress-indicator>
+      <m3e-assist-chip><m3e-icon name="fact_check"></m3e-icon>R1–R23 规则</m3e-assist-chip>
+      <m3e-assist-chip><m3e-icon name="monitor_heart"></m3e-icon>本地推理</m3e-assist-chip>
+    </div>
+  </div>
+
+  <p class="m3e-note">
+    产物由 <code>node tools/build_m3e_bundle.mjs</code> 生成；CI 可用 <code>--check</code> 校验是否为合法经典脚本。<br>
+    页面结构中使用的是自定义元素，样式封装在 Shadow DOM 内，不会影响既有 CSS。
+  </p>
+
+</div>
+
+<m3e-dialog id="qcDlg" dismissible>
+  <span slot="header">质控说明</span>
+  本软件的质控结果为<strong>辅助核查</strong>，不替代医师诊断。所有报告数据仅存本机或院内内网。
+  <div slot="actions" end>
+    <m3e-button autofocus><m3e-dialog-action return-value="ok">我知道了</m3e-dialog-action></m3e-button>
+  </div>
+</m3e-dialog>
+</m3e-theme>
+
+<script src="js/vendor/m3e.bundle.js?v=20261128"></script>
+</body>
+</html>

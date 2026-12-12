@@ -9,6 +9,9 @@
     "test:e2e:report": "playwright show-report"
   },
   "devDependencies": {
-    "@playwright/test": "^1.46.0"
+    "@m3e/icons": "^1.0.24",
+    "@m3e/web": "^2.13.7",
+    "@playwright/test": "^1.46.0",
+    "esbuild": "^0.28.2"
   }
 }

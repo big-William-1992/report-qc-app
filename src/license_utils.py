@@ -6,14 +6,10 @@ license_utils.py
 
 import os
 import json
-import hmac
-import hashlib
 import base64
 import datetime
-import platform
 import tkinter as tk
 from tkinter import ttk
-import subprocess
 
 # 许可证数据文件（支持 PyInstaller 打包后的路径）
 try:
@@ -22,10 +18,21 @@ try:
 except ImportError:  # 兼容 from src import license_utils 的包式导入
     # 源码运行
     _BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-_LICENSE_FILE = os.path.join(_BASE_DIR, "assets", "license.dat")
+
+try:
+    import license_store
+except ImportError:  # 包式导入（from src import license_utils）
+    from . import license_store
+
+# 授权文件统一到 appdata/license.json —— 与 server/license_web.py 读的是同一份。
+# 历史问题：这里曾写 assets/license.dat，而服务端闸门读 appdata/license.json，
+# 导致管理端的「延长试用 / 吊销授权」对实际闸门完全无效。
+# 测试通过 monkeypatch 本变量隔离，因此仍保持为模块级路径。
+_LICENSE_FILE = license_store.license_path()
+_MIGRATED = False
 
 # 试用期（天）
-TRIAL_DAYS = 90
+TRIAL_DAYS = license_store.TRIAL_DAYS
 
 # ---------- 免责声明文本 ----------
 
@@ -57,36 +64,27 @@ DISCLAIMER_TEXT = """用户协议与免责声明
 # ---------- 许可证文件 I/O ----------
 
 def _read_license():
-    """读取许可证文件，返回 dict；若文件不存在或损坏返回空 dict。"""
-    try:
-        if os.path.isfile(_LICENSE_FILE):
-            with open(_LICENSE_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-    except Exception:
+    """读取许可证文件，返回 dict；若文件不存在或损坏返回空 dict。
+
+    首次调用时把旧版 assets/license.dat 一次性迁移到 appdata/license.json
+    （旧文件保留作回滚）。"""
+    global _MIGRATED
+    if not _MIGRATED:
+        _MIGRATED = True
         try:
-            from .log_utils import log_quiet
-        except ImportError:
-            from log_utils import log_quiet
-        log_quiet(__name__)
-    return {}
+            license_store.migrate_legacy(_LICENSE_FILE, _BASE_DIR)
+        except Exception:
+            try:
+                from .log_utils import log_quiet
+            except ImportError:
+                from log_utils import log_quiet
+            log_quiet(__name__)
+    return license_store.read_license(_LICENSE_FILE)
 
 
 def _write_license(data):
-    """写许可证文件（0600：内含激活码，防科室多用户主机其他账号读取，2026-08-18）。
-    2026-08-18 M7：临时文件 + os.replace 原子写，防写一半崩溃损坏 license。"""
-    os.makedirs(os.path.dirname(_LICENSE_FILE), exist_ok=True)
-    tmp = _LICENSE_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, _LICENSE_FILE)
-    try:
-        os.chmod(_LICENSE_FILE, 0o600)
-    except Exception:
-        try:
-            from .log_utils import log_quiet
-        except ImportError:
-            from log_utils import log_quiet
-        log_quiet(__name__)
+    """写许可证文件（原子写 + 0600；副锚点随主文件同步）。"""
+    license_store.write_license(_LICENSE_FILE, data)
 
 
 # ---------- 免责声明 ----------
@@ -157,17 +155,17 @@ def show_disclaimer(parent):
 # ---------- 试用期检查 ----------
 
 # 2026-08-18 M7：first_run 与机器硬件标识绑定做 HMAC 防篡改。
-# key 派生自 _stable_hw_id（重装系统/换网卡即失效，回拨/手改日期后签名不匹配 → 视为过期）。
+# 实现已收敛到 license_store（server/license_web.py 共用同一套）。
 def _trial_hmac_key() -> bytes:
-    return hashlib.sha256((_stable_hw_id() + "::xingyan-trial-v1").encode("utf-8")).digest()
+    return license_store._trial_hmac_key()
 
 
 def _trial_sign(date_str: str) -> str:
-    return hmac.new(_trial_hmac_key(), date_str.encode("utf-8"), hashlib.sha256).hexdigest()
+    return license_store.sign_date(date_str)
 
 
 def _trial_verify(date_str: str, sig: str) -> bool:
-    return hmac.compare_digest(_trial_sign(date_str), (sig or "").lower())
+    return license_store.verify_date(date_str, sig)
 
 
 def _activated_valid(lic: dict) -> bool:
@@ -221,7 +219,14 @@ def check_trial():
 
     first_run_raw = lic.get("first_run")
     if not first_run_raw:
-        # 首次运行，记录日期（带 HMAC 防篡改）
+        # 主文件缺 first_run: 先看副锚点 —— 删 license.json 不应重置试用
+        anchor = license_store.read_anchor(_LICENSE_FILE)
+        if anchor:
+            lic["first_run"] = anchor
+            _write_license(lic)
+            first_run_raw = anchor
+    if not first_run_raw:
+        # 确实是首次运行，记录日期（带 HMAC 防篡改）
         today = datetime.date.today().isoformat()
         lic["first_run"] = {"date": today, "sig": _trial_sign(today)}
         _write_license(lic)
@@ -417,10 +422,10 @@ def trial_warning() -> str:
         return ""
     if days == 0:
         return "试用期已结束，请输入激活码续费"
+    if days == 1:
+        return "试用期明天到期，仅剩 1 天"
     if days <= 7:
         return f"试用期剩余 {days} 天，请尽快续费"
-    if days <= 1:
-        return f"试用期明天到期，仅剩 {days} 天"
     return ""
 
 
@@ -459,34 +464,32 @@ def deactivate(machine_id_str: str = "") -> dict:
 
 def extend_license(days: int, reason: str = "") -> dict:
     """延长试用/授权天数（管理员操作）。
+
     days: 延长天数（正数）
     reason: 延长原因（备注用）
+
+    2026-10 修复：原实现把 first_run **往前**挪（`d - days`），而剩余天数
+    = TRIAL_DAYS − (今天 − first_run)，起点越早剩余越少 —— 实际效果是
+    「延长 5 天 = 缩短 5 天」。正确做法是把起点往今天方向挪，并夹在今天
+    （起点在未来会被 check_trial 判为时钟回拨 → 直接过期）。
     """
     if days <= 0:
         return {"ok": False, "message": "天数必须大于 0"}
     lic = _read_license()
-    # 将 first_run 前推 days 天，等于延长试用
     first_run_raw = lic.get("first_run")
     today = datetime.date.today()
-    if not first_run_raw:
-        new_date = (today - datetime.timedelta(days=days)).isoformat()
-        lic["first_run"] = {"date": new_date, "sig": _trial_sign(new_date)}
-    elif isinstance(first_run_raw, dict):
-        first = first_run_raw.get("date", "")
-        try:
-            d = datetime.date.fromisoformat(first)
-            new_date = (d - datetime.timedelta(days=days)).isoformat()
-            lic["first_run"] = {"date": new_date, "sig": _trial_sign(new_date)}
-        except Exception:
-            new_date = (today - datetime.timedelta(days=days)).isoformat()
-            lic["first_run"] = {"date": new_date, "sig": _trial_sign(new_date)}
+
+    if isinstance(first_run_raw, dict):
+        first_run_str = first_run_raw.get("date", "")
     else:
-        try:
-            d = datetime.date.fromisoformat(first_run_raw)
-            new_date = (d - datetime.timedelta(days=days)).isoformat()
-        except Exception:
-            new_date = (today - datetime.timedelta(days=days)).isoformat()
-        lic["first_run"] = {"date": new_date, "sig": _trial_sign(new_date)}
+        first_run_str = first_run_raw or ""
+    try:
+        start = datetime.date.fromisoformat(first_run_str)
+    except Exception:
+        start = today
+
+    new_date = min(today, start + datetime.timedelta(days=days)).isoformat()
+    lic["first_run"] = {"date": new_date, "sig": _trial_sign(new_date)}
     lic["extended_at"] = today.isoformat()
     lic["extended_days"] = lic.get("extended_days", 0) + days
     lic["extend_reason"] = reason
@@ -527,40 +530,13 @@ MCowBQYDK2VwAyEAwDFmQmjTcrHbayI4kjiirpuj+1DtpAAh3H33Gvc5VoQ=
 
 
 def _stable_hw_id():
-    """稳定的硬件标识（激活码绑定对象）。重装系统/换网卡尽量不变。
-
-    Windows 用 MachineGuid；macOS 用硬件 UUID；Linux 用 /etc/machine-id；
-    兜底退化为 hostname（仍优于 MAC）。
-    """
-    sysname = platform.system()
-    try:
-        if sysname == "Windows":
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                r"SOFTWARE\Microsoft\Cryptography") as k:
-                return winreg.QueryValueEx(k, "MachineGuid")[0].strip()
-        elif sysname == "Darwin":
-            out = subprocess.check_output(
-                ["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"]).decode()
-            for line in out.splitlines():
-                if "IOPlatformUUID" in line:
-                    return line.split('"')[3].strip()
-        else:
-            with open("/etc/machine-id") as f:
-                return f.read().strip()
-    except Exception:
-        try:
-            from .log_utils import log_quiet
-        except ImportError:
-            from log_utils import log_quiet
-        log_quiet(__name__)
-    import socket
-    return socket.gethostname().strip() or "UNKNOWN"
+    """稳定的硬件标识（激活码绑定对象）。实现见 license_store，两版共用。"""
+    return license_store.stable_hw_id()
 
 
 def _machine_id():
     """展示用短机器码（供激活对话框显示、客服核对）。"""
-    return hashlib.md5(_stable_hw_id().encode("utf-8")).hexdigest()[:12]
+    return license_store.machine_id()
 
 
 def _activation_target() -> bytes:

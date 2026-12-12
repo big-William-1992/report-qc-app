@@ -95,8 +95,32 @@ def init_db() -> None:
         if _dir:
             os.makedirs(_dir, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    _restrict_db_permissions(getattr(engine.url, "database", None))
     _migrate_queue_hash(engine)
     _migrate_settings_uk(engine)
+
+
+def _restrict_db_permissions(db_path) -> None:
+    """把 SQLite 库文件收紧到 0600（DATA_SECURITY.md §3 承诺）。
+
+    SQLite 建库时按 umask 创建（通常 0644），同机其他账号可读 —— 库里存着
+    账号口令哈希与报告正文。POSIX 用 chmod；Windows 走 core 的 icacls 收口。
+    WAL/SHM 同样含数据，一并收紧。
+    """
+    if not db_path:
+        return
+    for p in (db_path, db_path + "-wal", db_path + "-shm"):
+        if not os.path.isfile(p):
+            continue
+        try:
+            os.chmod(p, 0o600)
+        except Exception:
+            pass
+        try:
+            from server.core import _restrict_file_access
+            _restrict_file_access(p)
+        except Exception:
+            pass
 
 
 def _migrate_settings_uk(eng) -> None:

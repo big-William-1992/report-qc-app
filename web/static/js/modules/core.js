@@ -32,16 +32,20 @@ let APP_SETTINGS = {
 };
 
 // ==================== 账号 / 授权上下文 ====================
-// 登录态在 localStorage 持久化：刷新页面不必重复登录
+// 2026-10 安全审查：会话令牌由服务端写入 httpOnly Cookie（JS 读不到，
+// XSS 无法把 24h 会话带走），前端不再持久化 token。
+// 这里只保留非敏感的展示信息；旧版本存在 localStorage 的 xy-token 主动清除。
 let AUTH = {
-  token: localStorage.getItem('xy-token') || '',
+  token: '',
   empId: localStorage.getItem('xy-emp') || '',
   name:  localStorage.getItem('xy-name') || '',
   role:  localStorage.getItem('xy-role') || '',
 };
+try { localStorage.removeItem('xy-token'); } catch (e) {}
 window.LICENSE_STATUS = null;   // 最近一次授权状态聚合
 
-// 统一 API 封装：自动附加鉴权头（授权相关请求使用；业务请求沿用原 fetch 不受影响）
+// 统一 API 封装：同源请求自动带 Cookie；Bearer 仅在内存 token 存在时附加
+// （保留给脚本/兼容场景，浏览器 SPA 走 Cookie）。
 async function apiFetch(url, opts = {}) {
   opts.headers = Object.assign({}, opts.headers || {});
   opts.headers['Content-Type'] = opts.headers['Content-Type'] || 'application/json';

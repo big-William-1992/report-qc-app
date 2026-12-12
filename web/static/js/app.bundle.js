@@ -34,16 +34,20 @@ let APP_SETTINGS = {
 };
 
 // ==================== 账号 / 授权上下文 ====================
-// 登录态在 localStorage 持久化：刷新页面不必重复登录
+// 2026-10 安全审查：会话令牌由服务端写入 httpOnly Cookie（JS 读不到，
+// XSS 无法把 24h 会话带走），前端不再持久化 token。
+// 这里只保留非敏感的展示信息；旧版本存在 localStorage 的 xy-token 主动清除。
 let AUTH = {
-  token: localStorage.getItem('xy-token') || '',
+  token: '',
   empId: localStorage.getItem('xy-emp') || '',
   name:  localStorage.getItem('xy-name') || '',
   role:  localStorage.getItem('xy-role') || '',
 };
+try { localStorage.removeItem('xy-token'); } catch (e) {}
 window.LICENSE_STATUS = null;   // 最近一次授权状态聚合
 
-// 统一 API 封装：自动附加鉴权头（授权相关请求使用；业务请求沿用原 fetch 不受影响）
+// 统一 API 封装：同源请求自动带 Cookie；Bearer 仅在内存 token 存在时附加
+// （保留给脚本/兼容场景，浏览器 SPA 走 Cookie）。
 async function apiFetch(url, opts = {}) {
   opts.headers = Object.assign({}, opts.headers || {});
   opts.headers['Content-Type'] = opts.headers['Content-Type'] || 'application/json';
@@ -188,13 +192,10 @@ function comboEquals(sc, evt) {
   return k === evt.key;
 }
 
-export { apiFetch, toast, confirmAction, confirmModalResolve, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES };
 
 Object.assign(window, { confirmModalResolve, toggleTheme, APP_SETTINGS, AUTH });
 
 // ====== module: shell.js ======
-
-import { toast, confirmAction, escapeHtml, APP_SETTINGS, AUTH, PAGE_TITLES } from "./core.js";
 
 // 严重度元数据：图标 + 文字（色盲可用）
 const SEV_META = {
@@ -403,14 +404,10 @@ function gotoPage(pageName) {
   switchPage(pageName, document.querySelector(`.nav-cell[data-page="${pageName}"]`));
 }
 
-export { SEV_META, switchPage, gotoPage, loadUsers, loadAudit };
 
 Object.assign(window, { switchPage, closeSidebar, toggleSidebar, loadUsers, changeUserRole, changeUserDept, resetUserPwd, addDepartment, loadAudit, gotoPage });
 
 // ====== module: qc.js ======
-
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, setVal, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
-import { SEV_META } from "./shell.js";
 
 // ==================== 字数统计 ====================
 document.getElementById('findingsText').addEventListener('input', function() {
@@ -973,14 +970,10 @@ function syncClipWatchUI() {
   } catch (e) { /* 忽略 */ }
 }
 
-export { effectiveLaterality, splitReportSections, runQC, saveToLibrary, _qcAllFindings };
 
 Object.assign(window, { runQC, clearInput, pasteAndSplit, saveToLibrary, showQcTab, setSevFilter, toggleClipWatch, syncClipWatchUI, onClipboardCopy });
 
 // ====== module: rules.js ======
-
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH } from "./core.js";
-import { _qcAllFindings } from "./qc.js";
 
 // ==================== 规则词表维护（R8 错别字 / R9 矛盾对 / 忽略词 / R10 模板） ====================
 
@@ -1446,16 +1439,10 @@ async function loadRules() {
   } catch(e) { console.error(e); }
 }
 
-export { currentQcMeta, applyFindingFix, applyAllFixes };
 
 Object.assign(window, { applyAllFixes, applyFindingFix, learnTypoFromFinding, loadRules, loadRulesConfig, updateCfgStats, revertRulesConfig, saveRulesConfig, resetRulesConfig, renderTypoTable, openTypoAddModal, closeTypoAddModal, addTypoItem, toggleTypoItem, deleteTypoItem, openTypoImportModal, closeTypoImportModal, importTypoItems, scanReportsForTypos, adoptScanCandidate });
 
 // ====== module: data.js ======
-
-import { toast, apiFetch, confirmAction, escapeHtml, APP_SETTINGS, AUTH, animateNumber, setVal } from "./core.js";
-import { SEV_META, gotoPage } from "./shell.js";
-import { effectiveLaterality, splitReportSections, _qcAllFindings } from "./qc.js";
-import { currentQcMeta } from "./rules.js";
 
 // ==================== 待质控队列 ====================
 let QUEUE_ITEMS = [];
@@ -2157,14 +2144,10 @@ async function importSamples() {
   inp.click();
 }
 
-export { loadQueue, enqueueCurrent, enqueueText };
 
 Object.assign(window, { loadQueue, queueRunAll, queueClear, queueLoad, queueRemove, enqueueCurrent, loadSamples, loadStatsReport, viewSample, closeSampleModal, deleteSample, exportSamples, importSamples, closeExportFmtModal, pickExportFmt, exportQcReport, loadDashboard, exportSampleReport, downloadExportedFile, loadErrorTypes, loadTrend, loadSampleToWorkspace, renderStatsReport, renderModalityChart, renderRecentTable });
 
 // ====== module: ocr.js ======
-
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, setVal } from "./core.js";
-import { splitReportSections } from "./qc.js";
 
 // ==================== 框选 OCR（三段识别） ====================
 // 三区对应 PACS：basic=病人基础信息 / findings=影像描述 / impression=影像诊断
@@ -2695,13 +2678,10 @@ function ocrHotkey() {
   else ocrOneClick();
 }
 
-export { ocrOneClick, ocrPipeline };
 
 Object.assign(window, { openOcrModal, closeOcrModal, ocrLoadFile, ocrGrabScreen, ocrSaveRegions, ocrRecognize, ocrResetBoxes, ocrPipeline, ocrOneClick, ocrHotkey });
 
 // ====== module: settings.js ======
-
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
 
 // ==================== 系统设置（真实持久化） ====================
 async function loadSettings(applyUI = true) {
@@ -2898,11 +2878,6 @@ Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcut
 
 // ====== module: ris.js ======
 
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, setVal } from "./core.js";
-import { gotoPage } from "./shell.js";
-import { splitReportSections, runQC } from "./qc.js";
-import { enqueueCurrent } from "./data.js";
-
 // ==================== 数据接入 ====================
 // 数据接入页加载：显示推送配置信息（轮询已移除，改用 PACS 推送模式）
 async function loadRisPage() {
@@ -3081,13 +3056,10 @@ async function risEnqueueAll() {
   toast(`已将 ${n} 份报告加入待质控队列`, n ? 'success' : 'info');
 }
 
-export { loadRisPage };
 
 Object.assign(window, { testRisConnection, fetchRisReports, cancelRis, risEnqueueAll, sendToQC, batchQC, loadRisPage });
 
 // ====== module: feedback.js ======
-
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH } from "./core.js";
 
 // ===================== 反馈审核（R19 闭环） =====================
 function escHtml(s) {
@@ -3189,9 +3161,6 @@ Object.assign(window, { loadFeedback, applyFeedbackDelta, reviewFeedback });
 
 // ====== module: auth.js ======
 
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH } from "./core.js";
-import { switchPage, loadUsers } from "./shell.js";
-
 // ==================== 账号 / 授权（启动闸门） ====================
 function showGate(v) {
   const g = document.getElementById('gate');
@@ -3261,9 +3230,10 @@ async function gateCreate() {
       setGateErr('glErr', d.message || '注册成功，请用新账号登录');
       return;
     }
-    AUTH.token = d.data.token; AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
+    // 令牌已由服务端写入 httpOnly Cookie，前端不再保存
+    AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
     AUTH.role  = d.data.role || 'doctor';
-    localStorage.setItem('xy-token', AUTH.token);
+    localStorage.removeItem('xy-token');
     localStorage.setItem('xy-emp', AUTH.empId);
     localStorage.setItem('xy-name', AUTH.name);
     localStorage.setItem('xy-role', AUTH.role);
@@ -3334,9 +3304,10 @@ async function gateLogin() {
     });
     const d = await res.json();
     if (!d.ok) throw new Error(d.message || '登录失败');
-    AUTH.token = d.data.token; AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
+    // 令牌已由服务端写入 httpOnly Cookie，前端不再保存
+    AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
     AUTH.role  = d.data.role || 'doctor';
-    localStorage.setItem('xy-token', AUTH.token);
+    localStorage.removeItem('xy-token');
     localStorage.setItem('xy-emp', AUTH.empId);
     localStorage.setItem('xy-name', AUTH.name);
     localStorage.setItem('xy-role', AUTH.role);
@@ -3446,11 +3417,20 @@ async function bootstrapGate() {
     maybeShowOnboarding();
     return;
   }
-  // 已有登录态：跳过登录步骤直接进入
-  if (AUTH.token && status.account_count > 0) {
-    showGate(false); refreshUserUI(); applyRoleUI(); updateTrialBanner(status);
-    maybeShowOnboarding();
-    return;
+  // 已有登录态：Cookie 是 httpOnly 的，JS 读不到，必须问服务端「我是谁」
+  if (status.account_count > 0) {
+    try {
+      const r = await apiFetch('/api/v1/accounts/me');
+      const me = await r.json();
+      if (me && me.ok && me.data) {
+        AUTH.empId = me.data.emp_id || AUTH.empId;
+        AUTH.name = me.data.name || AUTH.name;
+        AUTH.role = me.data.role || AUTH.role;
+        showGate(false); refreshUserUI(); applyRoleUI(); updateTrialBanner(status);
+        maybeShowOnboarding();
+        return;
+      }
+    } catch (e) { /* 未登录或 Cookie 失效 → 继续走登录闸门 */ }
   }
   showGate(true);
   if (!status.disclaimer_accepted) { gateShow('disclaimer'); loadDisclaimer(); return; }
@@ -3545,11 +3525,14 @@ document.addEventListener('click', () => {
   if (m) m.style.display = 'none';
 });
 
-function logout() {
+async function logout() {
+  // 会话令牌在 httpOnly Cookie 里，必须让服务端清除
+  try { await apiFetch('/api/v1/accounts/logout', { method: 'POST' }); } catch (e) { /* 忽略 */ }
   localStorage.removeItem('xy-token');
   localStorage.removeItem('xy-emp');
   localStorage.removeItem('xy-name');
-  AUTH.token = ''; AUTH.empId = ''; AUTH.name = '';
+  localStorage.removeItem('xy-role');
+  AUTH.token = ''; AUTH.empId = ''; AUTH.name = ''; AUTH.role = '';
   location.reload();
 }
 function openActivateFromSettings() {
@@ -3676,7 +3659,5 @@ async function loadChangelog() {
   }
 }
 
-export { bootstrapGate };
 
 Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, refreshLicenseInfo, loadChangelog });
-

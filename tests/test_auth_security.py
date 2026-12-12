@@ -81,8 +81,12 @@ class _AuthBase(unittest.TestCase):
         cls.tok_admin, cls.tok_doc = _AuthBase.tok_admin, _AuthBase.tok_doc
 
     def setUp(self):
-        """每个用例前清除限流状态，保证测试隔离。"""
+        """每个用例前清除限流状态与 Cookie，保证测试隔离。"""
         main._LOGIN_FAIL.clear()
+        # 2026-10：登录会下发 httpOnly 会话 Cookie，TestClient 会自动携带。
+        # 「无 token / 无效 token」用例必须从干净 Cookie 开始，否则会被上一条
+        # 登录用例留下的 Cookie 认证成已登录用户。
+        self.c.cookies.clear()
 
 
 class TestLoginRateLimit(_AuthBase):
@@ -198,6 +202,35 @@ class TestTokenValidation(_AuthBase):
         r = self.c.post("/api/v1/accounts/D001/password",
                         json={"password": "newpass1"}, headers=self.HD)
         self.assertEqual(r.status_code, 403)
+
+
+class TestCookieAuth(_AuthBase):
+    """httpOnly 会话 Cookie（2026-10：前端不再把 token 写 localStorage）。"""
+
+    def test_login_sets_httponly_cookie(self):
+        r = self.c.post("/api/v1/accounts/login",
+                        json={"emp_id": "D001", "password": "docpass1"})
+        self.assertTrue(r.json()["ok"])
+        set_cookie = r.headers.get("set-cookie", "")
+        self.assertIn("xy_token=", set_cookie)
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("SameSite=strict", set_cookie.replace("samesite", "SameSite"))
+
+    def test_cookie_alone_authenticates(self):
+        """不带 Authorization，仅凭 Cookie 也应通过鉴权。"""
+        self.c.post("/api/v1/accounts/login",
+                    json={"emp_id": "D001", "password": "docpass1"})
+        r = self.c.get("/api/v1/accounts/me")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["data"]["emp_id"], "D001")
+
+    def test_logout_clears_cookie(self):
+        self.c.post("/api/v1/accounts/login",
+                    json={"emp_id": "D001", "password": "docpass1"})
+        r = self.c.post("/api/v1/accounts/logout")
+        self.assertTrue(r.json()["ok"])
+        r = self.c.get("/api/v1/accounts/me")
+        self.assertEqual(r.status_code, 401, "退出后 Cookie 必须失效")
 
 
 class TestAuditLog(_AuthBase):

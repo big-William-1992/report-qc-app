@@ -79,7 +79,7 @@ if _qc_db_override:
             from log_utils import log_quiet
         log_quiet(__name__)
 
-from fastapi import FastAPI, Header, HTTPException, UploadFile, File, Depends, Query, Request
+from fastapi import FastAPI, Header, HTTPException, UploadFile, File, Depends, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -129,6 +129,7 @@ from server.security import (  # noqa: F401 (re-export 给旧引用)
     require_emp,
     require_emp_local,
     require_admin,
+    require_license_active,
 )
 from server.deps import log_audit, _login_locked, _record_login_failure, _clear_login_failures  # 审计日志 + 登录限流
 
@@ -152,21 +153,7 @@ def _scope_user_id(emp: str) -> Optional[str]:
     return emp
 
 
-def require_license_active():
-    """授权门服务端强制（2026-08-18 接入）：试用期结束且未激活时拒绝写操作。
-
-    与前端 gate 同源（license_web.check_trial，读 appdata/license.json）；
-    开发/内测试用期内（trial）放行，过期未激活返回 403。
-    仅用于产生/修改数据的写接口（读接口不拦，登录用户仍可查看历史数据）。
-    2026-08-24 安全加固：license 读取异常时拒绝而非放行（fail-closed）。
-    """
-    try:
-        state, _days = license_web.check_trial(_appdata_dir())
-    except Exception:
-        raise HTTPException(500, "授权验证异常，请检查 license.json 是否完整")
-    if state == "expired":
-        raise HTTPException(403, "试用期已结束，请输入激活码激活后继续使用")
-    return True
+# require_license_active 已迁到 server/security.py（供 server/routes/* 复用）
 
 
 # ----------------------------- 应用 -----------------------------
@@ -962,8 +949,27 @@ _RIS_POLL_THREAD.start()
 
 
 # ----------------------------- 账号（责任到人） -----------------------------
+
+# 2026-10 安全审查：会话令牌改走 httpOnly Cookie，前端不再写 localStorage。
+# Cookie JS 读不到，XSS 无法把 24h 会话带走；SameSite=Strict 阻断跨站携带。
+# Bearer 仍然保留（测试/脚本/推送客户端）。secure=False 只因本地是
+# http://127.0.0.1；正式 HTTPS 部署应改为 True。
+AUTH_COOKIE = "xy_token"
+
+
+def _set_auth_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        AUTH_COOKIE, token,
+        max_age=TOKEN_TTL,
+        httponly=True,
+        samesite="strict",
+        path="/",
+        secure=False,
+    )
+
+
 @app.post("/api/v1/accounts")
-def account_create(req: AccountCreate, request: Request,
+def account_create(req: AccountCreate, request: Request, response: Response,
                    authorization: Optional[str] = Header(None),
                    x_emp_id: Optional[str] = Header(None)):
     # 首个账号免鉴权引导（boot）；已存在账号则必须登录后才能创建（防滥用）。
@@ -990,6 +996,7 @@ def account_create(req: AccountCreate, request: Request,
     # 首账号自动 admin 已在 create_account 的 INSERT 事务内原子判定（BEGIN IMMEDIATE），
     # 无需在此二次 count+set_role（旧实现有并发竞态，两个并发首账号可都成 admin）
     token = make_token(req.emp_id)   # 首个账号创建即登录，免去二次登录
+    _set_auth_cookie(response, token)
     return _envelope(True, "OK",
                      {"token": token, "emp_id": req.emp_id, "name": req.name,
                       "role": accounts.get_role(req.emp_id)}, msg)
@@ -1003,7 +1010,7 @@ LOGIN_LOCK_SECONDS = _deps_auth._LOGIN_LOCK_DURATION
 
 
 @app.post("/api/v1/accounts/login")
-def account_login(req: LoginReq, request: Request):
+def account_login(req: LoginReq, request: Request, response: Response):
     emp_id = (req.emp_id or "").strip()
     _client_ip = request.client.host if request.client else ""
     if _login_locked(emp_id):
@@ -1016,11 +1023,19 @@ def account_login(req: LoginReq, request: Request):
         return _envelope(False, "ERR", {}, "工号或密码错误")
     _clear_login_failures(emp_id)
     token = make_token(emp_id)
+    _set_auth_cookie(response, token)
     log_audit(emp_id, "login_success", {}, _client_ip)
     return _envelope(True, "OK",
                       {"token": token, "emp_id": emp_id,
                        "name": accounts.get_name(emp_id),
                        "role": accounts.get_role(emp_id)})
+
+
+@app.post("/api/v1/accounts/logout")
+def account_logout(response: Response):
+    """退出登录：清除 httpOnly 会话 Cookie。"""
+    response.delete_cookie(AUTH_COOKIE, path="/")
+    return _envelope(True, "OK", {})
 
 
 @app.get("/api/v1/accounts/me")
@@ -1105,6 +1120,9 @@ def license_status_get():
     base = license_web.license_status(_appdata_dir(), accounts.count_accounts())
     # 合并扩展信息（试用告警/到期日期/授权类型）
     try:
+        # 2026-10 修复：_lu 原先未定义，NameError 被 except 吞掉，
+        # 「延长试用/到期日期」等扩展信息永久静默缺失。
+        import license_utils as _lu
         ext = _lu.get_license_info()
         for k in ("trial_days_remaining", "trial_warning", "license_type",
                   "expires_at", "licensed_to", "seat_count"):
@@ -2075,7 +2093,8 @@ class _NoCacheStaticFiles(StaticFiles):
 
 # ── 路由模块注册（2026-09-09）──────────────────────────────────────────
 # route_push 定义在 server/routes/ 下，含 PACS 推送端点。
-# route_account 有缺失 schema（RegisterReq/ChangePwdReq），暂不注册。
+# 2026-10：其余 route_* 模块（account/qc/sample/...）与 main.py 内实现重复且
+# 从未注册，已删除；它们绑的是旧的弱鉴权版，恢复注册会让弱鉴权生效。
 from server.routes.route_push import router as _router_push
 app.include_router(_router_push)
 
@@ -2441,8 +2460,14 @@ def errors_export(admin: str = Depends(require_admin)):
 
 # ── 数据导出 API（2026-09-12 商业化：数据可移植性）──────────────────────────
 @app.get("/api/v1/export/data")
-def data_export(emp: str = Depends(require_emp_local)):
-    """导出全量数据（样本 + 队列 + 设置），供用户迁移或备份。"""
+def data_export(emp: str = Depends(require_admin)):
+    """导出全量数据（样本 + 队列 + 设置），仅供管理员迁移/备份。
+
+    2026-10 安全审查：原实现只要求 require_emp_local（本机即可），且不写审计；
+    而 RELEASE_CHECKLIST 明确要求「数据导出 → 仅限 admin + 有审计记录」。
+    导出内容含患者字段与报告正文，必须收紧并留痕。
+    """
+    log_audit(emp, "export_data", {"scope": "all"})
     from fastapi.responses import Response
     from server.models import Sample, QueueItem, Setting
     db_s = db.get_session()
@@ -2516,16 +2541,28 @@ if _os.path.isdir(_STATIC_DIR):
 
     @app.get("/{full_path:path}")
     async def spa_fallback(full_path: str):
+        # API / 文档路径不参与静态兜底（用路径分量判断，避免把 documentation.html
+        # 之类误判成 docs 前缀）
+        reserved = (
+            full_path in ("docs", "redoc", "openapi.json")
+            or full_path.startswith(("api/", "docs/", "redoc/"))
+        )
         # 1) 静态资源：相对路径文件存在则直接返回（兼容 file:// 与 http:// 双模式）
         #    例如 /css/style.css → web/static/css/style.css
-        if not full_path.startswith(("api/", "docs", "openapi", "redoc")):
+        if not reserved:
             candidate = _os.path.normpath(_os.path.join(_STATIC_DIR, full_path))
-            if candidate.startswith(_STATIC_DIR) and _os.path.isfile(candidate):
+            # 必须做路径分量比较：字符串 startswith 会把 web/static_evil/ 也当成
+            # 静态根内文件（前缀相同），一旦新增同级目录即成为越权读。
+            try:
+                inside = _os.path.commonpath([candidate, _STATIC_DIR]) == _STATIC_DIR
+            except ValueError:  # Windows 不同盘符
+                inside = False
+            if inside and _os.path.isfile(candidate):
                 return FileResponse(candidate, headers={
                     "Cache-Control": "no-cache, max-age=0, must-revalidate"
                 })
         # 2) 显式拒绝旧绝对路径 /static/ 和 API 文档路径
-        if full_path.startswith(("api/", "static/", "docs", "openapi", "redoc")):
+        if reserved or full_path.startswith("static/"):
             raise HTTPException(404, "Not Found")
         # 3) SPA 路由兜底：返回 index.html
         index = _os.path.join(_STATIC_DIR, "index.html")

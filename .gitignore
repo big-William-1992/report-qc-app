@@ -98,6 +98,9 @@ saves/**/0000*_adapters.safetensors
 *.db-shm
 *.db-wal
 
+# ---------- MCP Server 运行产物 ----------
+mcp_server/mcp_server.log
+
 # ---------- 安全 ----------
 .env
 

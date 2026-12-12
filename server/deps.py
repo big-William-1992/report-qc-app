@@ -20,7 +20,11 @@ import samplelib
 QC_ENGINE = os.environ.get("QC_ENGINE", "rule")  # rule | api | local
 
 
-SECRET = os.environ.get("QC_API_SECRET", "change-me-in-prod")
+# 2026-10 安全审查：原默认值 "change-me-in-prod" 是公开字符串，任何人都能用它
+# 签发任意工号（含 admin）的 Bearer token。统一复用 server.security 的密钥
+# （环境变量优先，否则落盘随机 key + 0600）。
+from server.security import SECRET  # noqa: E402
+
 TOKEN_TTL = int(os.environ.get("QC_API_TTL", "86400"))  # 默认 24h
 def make_token(emp_id: str, ttl: int = TOKEN_TTL) -> str:
     exp = int(time.time()) + ttl

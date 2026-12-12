@@ -25,6 +25,10 @@ SUD = os.path.join(ROOT, "app")
 ZIP = os.path.join(ROOT, "latest.zip")
 PUB = "2026-07-27T02:14:00Z"
 
+# 本用例验证的是「安装器机制」（清理/替换/保留用户数据），不是签名策略。
+# 线上 release 未附带 .sig/.sha256，而客户端默认 fail-closed，故这里显式放开。
+os.environ.setdefault("QC_UPDATE_ALLOW_UNSIGNED", "1")
+
 
 def main():
     if not sys.platform.startswith("win"):

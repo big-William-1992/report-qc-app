@@ -21,7 +21,10 @@ import time
 import traceback
 from typing import Any, Optional
 
-_LOGGER_NAME = "xingyan_qc_structured"
+# 与 log_utils 共用同一个 logger 名。两个模块各自给同一个 app.log 挂
+# RotatingFileHandler 时，两个轮转器会并发改写 app.log.1..5，互相覆盖丢日志。
+# 谁先初始化谁装 handler，另一个直接复用。
+_LOGGER_NAME = "xingyan_qc"
 _logger: Optional[logging.Logger] = None
 
 
@@ -41,6 +44,11 @@ def _ensure_logger() -> logging.Logger:
     logger = logging.getLogger(_LOGGER_NAME)
     logger.setLevel(logging.INFO)
     logger.propagate = False
+
+    # 已有 handler（通常由 log_utils.setup_logging 安装）就复用，绝不重复挂
+    if logger.handlers:
+        _logger = logger
+        return logger
 
     d = _log_dir()
     os.makedirs(d, exist_ok=True)
