@@ -23,6 +23,8 @@ import time
 import hashlib
 import base64
 import json
+import sqlite3
+import datetime
 import threading
 from pathlib import Path
 from typing import Optional, Dict, Any
@@ -1119,6 +1121,11 @@ def account_login(req: LoginReq, request: Request, response: Response):
         log_audit(emp_id, "login_disabled", {}, _client_ip)
         return _envelope(False, "ERR", {}, "账号已被停用，请联系管理员")
     if not accounts.verify_account(emp_id, req.password):
+        # 解锁模式（无操作自动锁定后重回工位）：密码错误只提示，不计失败次数。
+        # 否则医生离开 5 分钟后回来手滑一次，会和真正的暴力破解共用一套 15 分钟锁号。
+        if req.unlock:
+            log_audit(emp_id, "unlock_failed", {}, _client_ip)
+            return _envelope(False, "ERR", {}, "工号或密码错误")
         _record_login_failure(emp_id)
         rec = _deps_auth._LOGIN_FAIL.get(emp_id, [0, 0, None])
         log_audit(emp_id, "login_failed", {"attempts": rec[0]}, _client_ip)
@@ -1126,7 +1133,7 @@ def account_login(req: LoginReq, request: Request, response: Response):
     _clear_login_failures(emp_id)
     token = make_token(emp_id)
     _set_auth_cookie(response, token)
-    log_audit(emp_id, "login_success", {}, _client_ip)
+    log_audit(emp_id, "session_unlocked" if req.unlock else "login_success", {}, _client_ip)
     return _envelope(True, "OK",
                       {"token": token, "emp_id": emp_id,
                        "name": accounts.get_name(emp_id),
@@ -2110,6 +2117,7 @@ _DEFAULT_SETTINGS = {
     "ocr_dynamic": True,           # 动态语义识别（整屏OCR按标题切分）
     "ocr_silent": False,           # 静默质控：一键识别完成后不强制弹窗
     "anonymize": False,            # 入库脱敏
+    "idle_lock_min": 10,           # 无操作自动锁定（分钟，0 = 不锁定；医院审计要求）
     "theme": "light",
     # ── 可配置快捷键（Windows 风 Ctrl+ 默认；设置页可逐条重绑，持久化到 web_settings.json）──
     # mods 取值: "ctrl" / "shift" / "alt" / "meta"；key 为 KeyboardEvent.key（大小写敏感）
@@ -2751,6 +2759,88 @@ def backup_run_now(admin: str = Depends(require_admin)):
     import backup as _bk
     result = _bk.run_backup()
     return _envelope(True, "OK", result, "备份完成")
+
+
+# ── 数据保留期清理（2026-12）：样本库 / 审计日志只增不减，用两年库会很大 ──
+# 设计取舍：
+#   - 只清理**早于截止日期**的行，不提供「全部清空」（误触即毁数据）；
+#   - 先 count 再删，端点返回删除行数，前端二次确认里显示具体数字；
+#   - 审计日志默认保留 365 天（等保常见要求 ≥6 个月，取上限更安全），
+#     样本库默认不自动清理，由管理员按需指定天数（真实报告是资产，不能默认丢）。
+_RETENTION_MIN_DAYS = 1
+_RETENTION_MAX_DAYS = 3650
+
+
+def _retention_cutoff(days: int) -> datetime.datetime:
+    if days < _RETENTION_MIN_DAYS or days > _RETENTION_MAX_DAYS:
+        raise HTTPException(400, f"保留天数需在 {_RETENTION_MIN_DAYS}~{_RETENTION_MAX_DAYS} 之间")
+    return datetime.datetime.now() - datetime.timedelta(days=days)
+
+
+@app.get("/api/v1/admin/retention/preview")
+def retention_preview(samples_days: int = 0, audit_days: int = 365,
+                      admin: str = Depends(require_admin)):
+    """预览清理规模（不删任何数据）。samples_days=0 表示不清理样本库。"""
+    from server.models import AuditLog
+    out: Dict[str, Any] = {"samples_days": samples_days, "audit_days": audit_days,
+                           "samples_to_delete": 0, "audit_to_delete": 0}
+    if samples_days > 0:
+        cutoff = _retention_cutoff(samples_days)
+        with sqlite3.connect(samplelib.db_path()) as conn:
+            out["samples_to_delete"] = conn.execute(
+                "SELECT COUNT(*) FROM samples WHERE ts < ?",
+                (cutoff.strftime("%Y-%m-%dT%H:%M:%S"),)).fetchone()[0]
+    if audit_days > 0:
+        cutoff = _retention_cutoff(audit_days)
+        sess = SessionLocal()
+        try:
+            out["audit_to_delete"] = sess.query(AuditLog).filter(AuditLog.ts < cutoff).count()
+        finally:
+            sess.close()
+    return _envelope(True, "OK", out)
+
+
+@app.post("/api/v1/admin/retention/cleanup")
+def retention_cleanup(req: Dict[str, Any], admin: str = Depends(require_admin)):
+    """删除超出保留期的样本与审计日志。必须显式传 days；两者都为 0 时拒绝。
+
+    body: {"samples_days": 730, "audit_days": 365}
+    返回实际删除行数（审计清理本身也会写一条 audit_log 记录留痕）。
+    """
+    from server.models import AuditLog
+    try:
+        samples_days = int(req.get("samples_days") or 0)
+        audit_days = int(req.get("audit_days") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "samples_days / audit_days 必须是整数")
+    if samples_days <= 0 and audit_days <= 0:
+        raise HTTPException(400, "至少指定一项保留天数（0 表示不清理该项）")
+    client_ip = "local"
+    deleted_samples = deleted_audit = 0
+    if samples_days > 0:
+        cutoff = _retention_cutoff(samples_days)
+        cutoff_s = cutoff.strftime("%Y-%m-%dT%H:%M:%S")
+        with sqlite3.connect(samplelib.db_path()) as conn:
+            deleted_samples = conn.execute(
+                "SELECT COUNT(*) FROM samples WHERE ts < ?", (cutoff_s,)).fetchone()[0]
+            conn.execute("DELETE FROM samples WHERE ts < ?", (cutoff_s,))
+            conn.commit()
+    if audit_days > 0:
+        cutoff = _retention_cutoff(audit_days)
+        sess = SessionLocal()
+        try:
+            deleted_audit = sess.query(AuditLog).filter(AuditLog.ts < cutoff).delete(
+                synchronize_session=False)
+            sess.commit()
+        finally:
+            sess.close()
+    log_audit(admin, "retention_cleanup",
+              {"samples_days": samples_days, "audit_days": audit_days,
+               "deleted_samples": deleted_samples, "deleted_audit": deleted_audit},
+              client_ip)
+    return _envelope(True, "OK",
+                     {"deleted_samples": deleted_samples, "deleted_audit": deleted_audit},
+                     f"已清理样本 {deleted_samples} 条、审计日志 {deleted_audit} 条")
 
 
 @app.post("/api/v1/admin/backup/restore")

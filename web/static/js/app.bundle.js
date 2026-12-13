@@ -2746,6 +2746,9 @@ async function loadSettings(applyUI = true) {
       window.pywebview.api.applyGlobalHotkeys(APP_SETTINGS.shortcuts).catch(function () {});
     }
   }
+  // 无操作锁定依赖 idle_lock_min：loadSettings 是异步的，refreshUserUI 可能先跑，
+  // 那一刻拿不到配置就当 0（不锁定）静默失效。设置到位后必须重新计时。
+  if (typeof _armIdleTimer === 'function' && AUTH.empId) _armIdleTimer();
   return APP_SETTINGS;
 }
 
@@ -2761,6 +2764,8 @@ function openSettings() {
   document.getElementById('setAnonymize').checked     = !!s.anonymize;
   document.getElementById('setOcrDynamic').checked    = !!s.ocr_dynamic;
   document.getElementById('setOcrSilent').checked     = !!s.ocr_silent;
+  const idle = document.getElementById('setIdleLockMin');
+  if (idle) idle.value = (s.idle_lock_min ?? 10);
   syncClipWatchUI();           // 同步桌面壳「监听剪贴板」开关状态
   renderShortcuts();
   populateLicenseSettings();   // 填授权状态 + 机器码
@@ -2829,6 +2834,54 @@ async function restoreBackup(name) {
   } catch (e) { toast('恢复失败：' + e.message, 'error'); }
 }
 
+// ==================== 数据保留期清理（管理员） ====================
+function _retentionParams() {
+  const sEl = document.getElementById('setRetainSamples');
+  const aEl = document.getElementById('setRetainAudit');
+  const sd = sEl ? parseInt(sEl.value, 10) : 0;
+  const ad = aEl ? parseInt(aEl.value, 10) : 365;
+  return {
+    samples_days: Number.isFinite(sd) && sd > 0 ? sd : 0,
+    audit_days: Number.isFinite(ad) && ad > 0 ? ad : 0,
+  };
+}
+
+async function previewRetention() {
+  const p = _retentionParams();
+  const el = document.getElementById('setRetentionPreview');
+  try {
+    const res = await apiFetch(`/api/v1/admin/retention/preview?samples_days=${p.samples_days}&audit_days=${p.audit_days}`);
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '预览失败');
+    const s = d.data || {};
+    if (el) el.textContent = `将删除：样本 ${s.samples_to_delete || 0} 条，审计日志 ${s.audit_to_delete || 0} 条（尚未执行）`;
+  } catch (e) { if (el) el.textContent = '预览失败：' + e.message; }
+}
+
+async function runRetentionCleanup() {
+  const p = _retentionParams();
+  if (!p.samples_days && !p.audit_days) { toast('至少填写一项保留天数', 'warn'); return; }
+  // 先取一次规模，确认框里给出真实数字再让管理员决定
+  let preview = '';
+  try {
+    const r = await apiFetch(`/api/v1/admin/retention/preview?samples_days=${p.samples_days}&audit_days=${p.audit_days}`);
+    const d = await r.json();
+    if (d.ok && d.data) preview = `将删除样本 ${d.data.samples_to_delete || 0} 条、审计日志 ${d.data.audit_to_delete || 0} 条。`;
+  } catch (e) { /* 预览失败不阻断，确认框里提示未知 */ }
+  const msg = `${preview || '删除数量未知（预览失败）。'}\n\n此操作不可撤销，建议先「立即备份」。确定执行？`;
+  if (!(await confirmAction('清理过期数据', msg, true, '执行清理'))) return;
+  try {
+    const res = await apiFetch('/api/v1/admin/retention/cleanup', {
+      method: 'POST', body: JSON.stringify(p)
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '清理失败');
+    toast(d.message || '清理完成', 'success');
+    const el = document.getElementById('setRetentionPreview');
+    if (el) el.textContent = d.message || '';
+  } catch (e) { toast('清理失败：' + e.message, 'error'); }
+}
+
 // 把当前 APP_SETTINGS.shortcuts 渲染到设置页各行
 function renderShortcuts() {
   for (const action in SHORTCUT_ACTIONS) _renderShortcutRow(action);
@@ -2869,6 +2922,11 @@ async function saveSettings() {
     anonymize:             document.getElementById('setAnonymize').checked,
     ocr_dynamic:           document.getElementById('setOcrDynamic').checked,
     ocr_silent:            document.getElementById('setOcrSilent').checked,
+    idle_lock_min:        (function () {
+      // 0 = 不锁定；非数字/负数一律回落到默认 10 分钟，避免误存成默认关闭
+      const v = parseInt(document.getElementById('setIdleLockMin').value, 10);
+      return Number.isFinite(v) && v >= 0 ? Math.min(v, 120) : 10;
+    })(),
     shortcuts:            APP_SETTINGS.shortcuts || {},
   };
   try {
@@ -2887,6 +2945,8 @@ async function saveSettings() {
     const u = document.getElementById('mUser'); if (u) u.value = payload.emp_id;
     const rf = document.getElementById('ocrRefresh'); if (rf) rf.checked = payload.screen_refresh_on_ocr;
     updateShortcutHints();
+    // 无操作锁定时间即时生效：refreshUserUI 会按新的 idle_lock_min 重新计时
+    if (typeof refreshUserUI === 'function') refreshUserUI();
     // 同步自定义快捷键到桌面壳全局后台热键（PACS 聚焦时也能用新组合）
     if (window.pywebview && window.pywebview.api && window.pywebview.api.applyGlobalHotkeys) {
       window.pywebview.api.applyGlobalHotkeys(payload.shortcuts || {}).catch(function () {});
@@ -2971,7 +3031,7 @@ function _renderShortcutRow(action) {
   if (cell) cell.textContent = fmtShortcut((APP_SETTINGS.shortcuts || {})[action]);
 }
 
-Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints, loadBackupStatus, runBackupNow, restoreBackup });
+Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints, loadBackupStatus, runBackupNow, restoreBackup, previewRetention, runRetentionCleanup });
 
 // ====== module: ris.js ======
 
@@ -3427,6 +3487,82 @@ async function gateActivate() {
   } catch (e) { setGateErr('gActErr', e.message); }
 }
 
+// ==================== 无操作自动锁定（医院审计要求） ====================
+// 会话 Cookie 有效期 24h，医生离开工位后任何人都能在其窗口里继续质控，
+// 记录还会记在原账号名下。这里按「无键鼠/触摸操作」计时，超时后盖一层
+// 独立解锁模态（不用启动闸门，避免暴露注册/改密/激活入口）。
+let _idleTimer = null;
+let _idleLocked = false;
+
+function _idleLockMinutes() {
+  const v = Number(APP_SETTINGS && APP_SETTINGS.idle_lock_min);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+function _armIdleTimer() {
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  const min = _idleLockMinutes();
+  if (!min || !AUTH.empId || _idleLocked) return;
+  _idleTimer = setTimeout(lockSession, min * 60 * 1000);
+}
+
+function _resetIdleOnActivity() {
+  // 锁定态下不重新计时：必须解锁成功后才恢复
+  if (_idleLocked) return;
+  _armIdleTimer();
+}
+
+function lockSession() {
+  if (_idleLocked || !AUTH.empId) return;
+  _idleLocked = true;
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  const emp = document.getElementById('lockEmpId');
+  if (emp) emp.value = AUTH.empId;
+  const pwd = document.getElementById('lockPwd');
+  if (pwd) pwd.value = '';
+  setGateErr('lockErr', '');
+  const hint = document.getElementById('lockHint');
+  if (hint) hint.textContent = `长时间无操作，已自动锁定（${_idleLockMinutes()} 分钟）。请输入密码继续。`;
+  const m = document.getElementById('lockModal');
+  if (m) m.style.display = 'flex';
+  if (pwd) setTimeout(() => pwd.focus(), 50);
+  // 桌面壳：锁定同时最小化，避免患者信息停留在屏幕上被路过者看到
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.minimize_app)
+      window.pywebview.api.minimize_app().catch(function () {});
+  } catch (e) { /* 浏览器环境无桥 */ }
+}
+
+async function unlockSession() {
+  setGateErr('lockErr', '');
+  const empId = document.getElementById('lockEmpId').value.trim();
+  const pwd = document.getElementById('lockPwd').value;
+  if (!pwd) return setGateErr('lockErr', '请输入密码');
+  try {
+    const res = await apiFetch('/api/v1/accounts/login', {
+      method: 'POST',
+      body: JSON.stringify({ emp_id: empId, password: pwd, unlock: true })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '解锁失败');
+    document.getElementById('lockPwd').value = '';
+    document.getElementById('lockModal').style.display = 'none';
+    _idleLocked = false;
+    _armIdleTimer();
+    toast('已解锁', 'success');
+  } catch (e) { setGateErr('lockErr', e.message); }
+}
+
+// 活动信号：键鼠/触摸/滚轮都把计时器重置（滚动事件用 passive，不阻塞滚动）
+['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
+  document.addEventListener(ev, _resetIdleOnActivity, { passive: true });
+});
+// 切回窗口时立即检查一次：休眠/锁屏期间 setTimeout 可能被浏览器节流，
+// 回来时不该还停在「已登录」状态
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'visible' && _idleLocked) lockSession();
+});
+
 function enterApp(status) {
   showGate(false);
   window.LICENSE_STATUS = status || window.LICENSE_STATUS;
@@ -3434,6 +3570,9 @@ function enterApp(status) {
   refreshUserUI();
   updateTrialBanner(window.LICENSE_STATUS);
   refreshFeedbackBadge();  // 登录后立即刷新反馈待审徽章
+  _idleLocked = false;
+  document.getElementById('lockModal').style.display = 'none';
+  _armIdleTimer();          // 进入工作台即开始无操作计时
   // 动态填充版本号到侧边栏
   if (typeof loadChangelog === 'function') loadChangelog();
 }
@@ -3477,6 +3616,7 @@ function refreshUserUI() {
     const u = document.getElementById('mUser'); if (u) u.value = AUTH.empId;
     if (APP_SETTINGS) APP_SETTINGS.emp_id = AUTH.empId;
     _startAutoUpdateCheck();   // 已进入工作台：启动时查一次，之后每 24h 复查
+    _armIdleTimer();           // 跟随最新 idle_lock_min 重新计时（设置页保存后即时生效）
   }
 }
 
@@ -3624,6 +3764,8 @@ document.addEventListener('click', () => {
 });
 
 async function logout() {
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  _idleLocked = false;
   // 会话令牌在 httpOnly Cookie 里，必须让服务端清除
   try { await apiFetch('/api/v1/accounts/logout', { method: 'POST' }); } catch (e) { /* 忽略 */ }
   localStorage.removeItem('xy-token');
@@ -3929,7 +4071,7 @@ async function loadChangelog() {
 }
 
 
-Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, openUpdateModal, closeUpdateModal, startUpdateDownload, startUpdateInstall, refreshLicenseInfo, loadChangelog });
+Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, lockSession, unlockSession, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, openUpdateModal, closeUpdateModal, startUpdateDownload, startUpdateInstall, refreshLicenseInfo, loadChangelog });
 
 // 启动闸门（首次运行必须走到：免责 → 建号/登录）。
 // app.bundle.js 只拼接 modules/*.js，带不进 app.js 里的 `bootstrapGate();`，

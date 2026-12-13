@@ -170,6 +170,82 @@ async function gateActivate() {
   } catch (e) { setGateErr('gActErr', e.message); }
 }
 
+// ==================== 无操作自动锁定（医院审计要求） ====================
+// 会话 Cookie 有效期 24h，医生离开工位后任何人都能在其窗口里继续质控，
+// 记录还会记在原账号名下。这里按「无键鼠/触摸操作」计时，超时后盖一层
+// 独立解锁模态（不用启动闸门，避免暴露注册/改密/激活入口）。
+let _idleTimer = null;
+let _idleLocked = false;
+
+function _idleLockMinutes() {
+  const v = Number(APP_SETTINGS && APP_SETTINGS.idle_lock_min);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+function _armIdleTimer() {
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  const min = _idleLockMinutes();
+  if (!min || !AUTH.empId || _idleLocked) return;
+  _idleTimer = setTimeout(lockSession, min * 60 * 1000);
+}
+
+function _resetIdleOnActivity() {
+  // 锁定态下不重新计时：必须解锁成功后才恢复
+  if (_idleLocked) return;
+  _armIdleTimer();
+}
+
+function lockSession() {
+  if (_idleLocked || !AUTH.empId) return;
+  _idleLocked = true;
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  const emp = document.getElementById('lockEmpId');
+  if (emp) emp.value = AUTH.empId;
+  const pwd = document.getElementById('lockPwd');
+  if (pwd) pwd.value = '';
+  setGateErr('lockErr', '');
+  const hint = document.getElementById('lockHint');
+  if (hint) hint.textContent = `长时间无操作，已自动锁定（${_idleLockMinutes()} 分钟）。请输入密码继续。`;
+  const m = document.getElementById('lockModal');
+  if (m) m.style.display = 'flex';
+  if (pwd) setTimeout(() => pwd.focus(), 50);
+  // 桌面壳：锁定同时最小化，避免患者信息停留在屏幕上被路过者看到
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.minimize_app)
+      window.pywebview.api.minimize_app().catch(function () {});
+  } catch (e) { /* 浏览器环境无桥 */ }
+}
+
+async function unlockSession() {
+  setGateErr('lockErr', '');
+  const empId = document.getElementById('lockEmpId').value.trim();
+  const pwd = document.getElementById('lockPwd').value;
+  if (!pwd) return setGateErr('lockErr', '请输入密码');
+  try {
+    const res = await apiFetch('/api/v1/accounts/login', {
+      method: 'POST',
+      body: JSON.stringify({ emp_id: empId, password: pwd, unlock: true })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '解锁失败');
+    document.getElementById('lockPwd').value = '';
+    document.getElementById('lockModal').style.display = 'none';
+    _idleLocked = false;
+    _armIdleTimer();
+    toast('已解锁', 'success');
+  } catch (e) { setGateErr('lockErr', e.message); }
+}
+
+// 活动信号：键鼠/触摸/滚轮都把计时器重置（滚动事件用 passive，不阻塞滚动）
+['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
+  document.addEventListener(ev, _resetIdleOnActivity, { passive: true });
+});
+// 切回窗口时立即检查一次：休眠/锁屏期间 setTimeout 可能被浏览器节流，
+// 回来时不该还停在「已登录」状态
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'visible' && _idleLocked) lockSession();
+});
+
 function enterApp(status) {
   showGate(false);
   window.LICENSE_STATUS = status || window.LICENSE_STATUS;
@@ -177,6 +253,9 @@ function enterApp(status) {
   refreshUserUI();
   updateTrialBanner(window.LICENSE_STATUS);
   refreshFeedbackBadge();  // 登录后立即刷新反馈待审徽章
+  _idleLocked = false;
+  document.getElementById('lockModal').style.display = 'none';
+  _armIdleTimer();          // 进入工作台即开始无操作计时
   // 动态填充版本号到侧边栏
   if (typeof loadChangelog === 'function') loadChangelog();
 }
@@ -220,6 +299,7 @@ function refreshUserUI() {
     const u = document.getElementById('mUser'); if (u) u.value = AUTH.empId;
     if (APP_SETTINGS) APP_SETTINGS.emp_id = AUTH.empId;
     _startAutoUpdateCheck();   // 已进入工作台：启动时查一次，之后每 24h 复查
+    _armIdleTimer();           // 跟随最新 idle_lock_min 重新计时（设置页保存后即时生效）
   }
 }
 
@@ -367,6 +447,8 @@ document.addEventListener('click', () => {
 });
 
 async function logout() {
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  _idleLocked = false;
   // 会话令牌在 httpOnly Cookie 里，必须让服务端清除
   try { await apiFetch('/api/v1/accounts/logout', { method: 'POST' }); } catch (e) { /* 忽略 */ }
   localStorage.removeItem('xy-token');
@@ -673,7 +755,7 @@ async function loadChangelog() {
 
 export { bootstrapGate };
 
-Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, openUpdateModal, closeUpdateModal, startUpdateDownload, startUpdateInstall, refreshLicenseInfo, loadChangelog });
+Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, lockSession, unlockSession, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, openUpdateModal, closeUpdateModal, startUpdateDownload, startUpdateInstall, refreshLicenseInfo, loadChangelog });
 
 // 启动闸门（首次运行必须走到：免责 → 建号/登录）。
 // app.bundle.js 只拼接 modules/*.js，带不进 app.js 里的 `bootstrapGate();`，

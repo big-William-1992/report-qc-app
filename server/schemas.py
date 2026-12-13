@@ -74,6 +74,9 @@ class ChangePwdReq(BaseModel):
 class LoginReq(BaseModel):
     emp_id: str
     password: str
+    # 无人值守自动锁定后的"解锁"：校验密码但**不计入登录失败次数**——
+    # 医生回到工位打错一次密码不该触发 15 分钟锁号（见 server/main.py account_login）
+    unlock: bool = False
 
 
 class SampleCreate(BaseModel):

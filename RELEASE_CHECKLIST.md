@@ -107,6 +107,8 @@ python -c "import sys; sys.path.insert(0,'src'); import ocr_provider; print(ocr_
 - [ ] 导出质控报表 → CSV 中文不乱码
 - [ ] 样本脱敏 → 患者姓名被去除
 - [ ] 全量数据导出 → JSON 完整
+- [ ] 保留期「预览清理规模」→ 只显示数量，不删任何数据
+- [ ] 保留期「执行清理」→ 只删早于截止日期的行，审计日志留下 retention_cleanup 记录
 
 #### 设置与维护
 - [ ] 规则维护 → 增删错别字 → 即时生效
@@ -118,6 +120,8 @@ python -c "import sys; sys.path.insert(0,'src'); import ocr_provider; print(ocr_
 
 - [ ] 非本机监听（0.0.0.0）未设 QC_API_SECRET → 阻止启动
 - [ ] 登录失败 5 次 → 锁定 15 分钟
+- [ ] 无操作 10 分钟（可在设置调整）→ 自动锁定，解锁需重新输入密码
+- [ ] 解锁时密码错误 → 不计入登录失败次数（对照：普通登录错误会累计）
 - [ ] 弱密码 → 拒绝注册
 - [ ] doctor 角色 → 无法访问 admin 接口
 - [ ] 审计日志 → 敏感操作有记录

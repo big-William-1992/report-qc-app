@@ -77,7 +77,7 @@
       <div class="gate-form">
         <input id="gaEmpId" placeholder="工号（登录名）" autocomplete="username" />
         <input id="gaName" placeholder="姓名（可选）" />
-        <input id="gaPwd" type="password" placeholder="密码（至少 6 位）" autocomplete="new-password" />
+        <input id="gaPwd" type="password" placeholder="密码（至少 8 位，含字母和数字）" autocomplete="new-password" />
         <input id="gaPwd2" type="password" placeholder="确认密码" autocomplete="new-password" />
       </div>
       <div class="gate-err" id="gaErr"></div>
@@ -1037,6 +1037,10 @@
           <label>界面主题</label>
           <select id="setTheme"><option value="light">浅色</option><option value="dark">深色</option></select>
         </div>
+        <div class="form-group">
+          <label>无操作自动锁定（分钟，0 = 不锁定）</label>
+          <input id="setIdleLockMin" type="number" step="1" min="0" max="120" placeholder="10" />
+        </div>
       </div>
       <div style="margin-top:16px;display:flex;flex-direction:column;gap:10px;">
         <label class="switch-row"><input type="checkbox" id="setAutoQC" /> <span>OCR 回填后自动运行质控</span></label>
@@ -1105,6 +1109,25 @@
           <button class="btn btn-outline btn-sm" type="button" onclick="loadBackupStatus()">刷新状态</button>
         </div>
         <div id="setBackupList" style="margin-top:10px;font-size:12px;max-height:160px;overflow-y:auto;"></div>
+      </div>
+
+      <div class="settings-section" style="margin-top:18px;" data-admin-only>
+        <div class="settings-section-title">🗄 数据保留期清理</div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>样本库保留（天，0 = 不清理）</label>
+            <input id="setRetainSamples" type="number" step="30" min="0" max="3650" value="0" />
+          </div>
+          <div class="form-group">
+            <label>审计日志保留（天）</label>
+            <input id="setRetainAudit" type="number" step="30" min="0" max="3650" value="365" />
+          </div>
+        </div>
+        <div id="setRetentionPreview" style="font-size:12px;color:var(--text-secondary);margin:6px 0;"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-outline btn-sm" type="button" onclick="previewRetention()">预览清理规模</button>
+          <button class="btn btn-danger btn-sm" type="button" onclick="runRetentionCleanup()">执行清理</button>
+        </div>
       </div>
 
       <div class="settings-section" style="margin-top:18px;">
@@ -1201,6 +1224,28 @@
       <button class="btn btn-outline" id="sampleExportWordBtn" title="导出质控报告单（Word 格式，无需额外依赖）">📄 导出 Word</button>
       <button class="btn btn-outline" id="sampleExportPdfBtn" title="导出质控报告单（PDF，需已安装 reportlab）">📑 导出 PDF</button>
       <button class="btn btn-danger" id="sampleDelBtn">🗑 删除样本</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 会话解锁模态（无操作自动锁定后重回工位） ========== -->
+<!-- 独立于启动闸门：锁定时不显示「注册/改密/激活」入口，不给未授权者任何绕行路径 -->
+<div class="modal-overlay" id="lockModal" style="display:none">
+  <div class="modal" style="max-width:380px">
+    <div class="modal-header">
+      <h3>🔒 会话已锁定</h3>
+    </div>
+    <div class="modal-body">
+      <p class="gate-hint" id="lockHint">长时间无操作，已自动锁定。请输入密码继续。</p>
+      <div class="gate-form">
+        <input id="lockEmpId" placeholder="工号" autocomplete="username" readonly />
+        <input id="lockPwd" type="password" placeholder="密码" autocomplete="current-password" />
+      </div>
+      <div class="gate-err" id="lockErr"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="logout()">切换账号</button>
+      <button class="btn btn-primary" id="btnUnlock" onclick="unlockSession()">解锁</button>
     </div>
   </div>
 </div>
