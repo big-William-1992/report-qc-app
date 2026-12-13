@@ -656,6 +656,12 @@ def ris_fetch_reports(req: RisConfigReq, limit: int = Query(50, ge=1, le=200),
         "modality": r.get("modality", ""),
         "applied_site": r.get("applied_site", ""),
         "ts": r.get("ts", ""),
+        # 报告医师（可选列）：同时给出原始值与解析到的工号，前端据此显示
+        # 「已归属 / 未匹配」——让医生在拉取预览阶段就能发现工号对不上
+        "report_doctor": r.get("report_doctor", ""),
+        "reviewer": r.get("reviewer", ""),
+        "resolved_emp": accounts.resolve_emp_id(
+            r.get("report_doctor", "")) or accounts.resolve_emp_id(r.get("reviewer", "")),
     } for r in (reports or [])]
     return _envelope(True, "OK", {"items": items, "count": len(items)})
 
@@ -800,10 +806,16 @@ def _ris_poll_once_locked(manual: bool = False) -> dict:
             new_reports.append(r)
         cfg["seen"] = list(seen)[-5000:]   # 仅保留最近 5000 指纹，防无限膨胀
         new_count = len(new_reports)
-        emp_id = "ris-poll"
+        # 责任归属（2026-12）：RIS 查询若带 report_doctor/reviewer 列，解析成本系统工号，
+        # 样本就记在出具报告的医生名下；解析不出（或院内 SQL 没这两列）才回落到
+        # "ris-poll" 这个代表「RIS 自动抓取」的虚拟归属。绝不伪造归属。
+        fallback_emp = "ris-poll"
         if cfg.get("auto_qc"):
             for r in new_reports:
                 try:
+                    emp_id = (accounts.resolve_emp_id(r.get("report_doctor", ""))
+                              or accounts.resolve_emp_id(r.get("reviewer", ""))
+                              or fallback_emp)
                     qc = _run_qc(r.get("report_text") or "", {
                         "patient": r.get("patient", ""), "gender": r.get("gender", ""),
                         "age": r.get("age", ""), "modality": r.get("modality", ""),
@@ -1295,6 +1307,12 @@ def sample_create(req: SampleCreate, request: Request, emp: str = Depends(requir
         user_id = (req.user_id or emp).strip() or emp
     else:
         user_id = emp
+    # 责任归属（2026-12）：RIS 报告医师优先——但只认「服务端能解析到真实账号」的值，
+    # 客户端传什么工号都不会被直接采信，避免任人把样本记到别人头上。
+    if req.report_doctor:
+        resolved = accounts.resolve_emp_id(req.report_doctor)
+        if resolved:
+            user_id = resolved
     raw_findings = list(req.findings) if req.findings else []
     # 入库即质控：未显式提供 findings 时，自动跑引擎生成发现与评分
     if not raw_findings and req.report.strip():

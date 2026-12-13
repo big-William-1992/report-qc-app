@@ -193,6 +193,28 @@ def count_accounts() -> int:
         return s.query(User).count()
 
 
+def resolve_emp_id(value: str) -> str:
+    """把 RIS 里的「报告医师」标识解析成本系统工号（2026-12）。
+
+    RIS 不同厂家给的值不一样：有的直接是工号，有的是姓名字段。先按工号精确匹配，
+    再按姓名匹配（重名时取第一优先级为空的那个，找不到就返回空串）。
+    解析不出时由调用方决定兜底（例如 RIS 轮询写 "ris-poll"），绝不伪造归属。
+    """
+    value = (value or "").strip()
+    if not value:
+        return ""
+    init_db()
+    with SessionLocal() as s:
+        u = s.query(User).filter(User.emp_id == value).first()
+        if u:
+            return u.emp_id
+        # 姓名匹配只接受唯一命中：同名多人时无法判断是谁，宁可返回空串
+        matches = s.query(User).filter(User.name == value).limit(2).all()
+        if len(matches) == 1:
+            return matches[0].emp_id
+    return ""
+
+
 def get_name(emp_id: str) -> str:
     emp_id = (emp_id or "").strip()
     if not emp_id:

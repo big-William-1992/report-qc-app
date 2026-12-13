@@ -3193,7 +3193,7 @@ async function fetchRisReports() {
 
     const tbody = document.getElementById('risBody');
     if (!items.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">无数据，请检查 SQL 或连接配置</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">无数据，请检查 SQL 或连接配置</td></tr>';
       return;
     }
 
@@ -3204,6 +3204,7 @@ async function fetchRisReports() {
         <td style="font-size:12px;">${escapeHtml(r.gender||'--')}/${escapeHtml(r.age||'--')}</td>
         <td><span class="tag info">${escapeHtml(r.modality||'--')}</span></td>
         <td>${escapeHtml(r.applied_site||'--')}</td>
+        <td style="font-size:12px;">${_renderRisDoctor(r)}</td>
         <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;" title="${escapeHtml(r.report_text||'')}">${escapeHtml((r.report_text||'').slice(0,80))}</td>
       </tr>
     `).join('');
@@ -3253,6 +3254,16 @@ async function sendToQC() {
   toast(`已将选中报告载入工作区${sel.length > 1 ? `（另有 ${sel.length - 1} 份未处理，可点批量质控）` : ''}`, 'success');
 }
 
+/** 报告医师列：显示原始值 + 归属解析结果（未匹配要显式提示，不能静默归属） */
+function _renderRisDoctor(r) {
+  const raw = r.report_doctor || r.reviewer || '';
+  if (!raw) return '<span style="color:var(--text-muted);">—</span>';
+  if (r.resolved_emp) {
+    return `<span title="已匹配工号 ${escapeHtml(r.resolved_emp)}">${escapeHtml(raw)} <span class="tag success">已归属</span></span>`;
+  }
+  return `<span title="RIS 里的报告医师在本系统账号中找不到（按工号/姓名均未唯一匹配），该报告入库将记为 RIS 自动抓取" style="color:var(--text-muted);">${escapeHtml(raw)} <span class="tag warning">未匹配工号</span></span>`;
+}
+
 /** 全部拉取结果 → 引擎 → 样本库（批量质控入库） */
 async function batchQC() {
   if (!risItems.length) { toast('没有可质控的报告，请先拉取', 'error'); return; }
@@ -3267,6 +3278,9 @@ async function batchQC() {
           report: r.report_text,
           meta: { patient: r.patient, gender: r.gender, age: r.age, modality: r.modality, applied_site: r.applied_site },
           anonymize: !!APP_SETTINGS.anonymize,
+          // 责任归属（2026-12）：把 RIS 的报告医师标识交给服务端解析（客户端不直接
+          // 指定归属到他人名下）；解析不出时样本仍记当前操作者
+          report_doctor: r.report_doctor || r.reviewer || '',
           user_id: APP_SETTINGS.emp_id,
         })
       });

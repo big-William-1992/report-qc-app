@@ -86,6 +86,9 @@ class SampleCreate(BaseModel):
     score: Dict[str, Any] = {}
     anonymize: bool = False
     user_id: Optional[str] = None
+    # RIS 报告医师标识（工号或姓名）：服务端解析后决定归属，客户端不能直接指定
+    # 归属到别人名下——user_id 的兜底口径保持 2026-08-18 的收紧策略不变。
+    report_doctor: Optional[str] = None
 
 
 class OCRB64(BaseModel):

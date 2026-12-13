@@ -191,10 +191,15 @@ def _ris_poll_once(manual: bool = False) -> dict:
             new_reports.append(r)
         cfg["seen"] = list(seen)[-5000:]   # 仅保留最近 5000 指纹，防无限膨胀
         new_count = len(new_reports)
-        emp_id = "ris-poll"
+        # 责任归属（2026-12）：同 main._ris_poll_once_locked —— RIS 带报告医师列时
+        # 归属到该医生，否则回落到 "ris-poll"（不伪造归属）。
+        fallback_emp = "ris-poll"
         if cfg.get("auto_qc"):
             for r in new_reports:
                 try:
+                    emp_id = (accounts.resolve_emp_id(r.get("report_doctor", ""))
+                              or accounts.resolve_emp_id(r.get("reviewer", ""))
+                              or fallback_emp)
                     qc = _run_qc(r.get("report_text") or "", {
                         "patient": r.get("patient", ""), "gender": r.get("gender", ""),
                         "age": r.get("age", ""), "modality": r.get("modality", ""),

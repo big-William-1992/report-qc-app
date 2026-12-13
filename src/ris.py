@@ -74,7 +74,11 @@ DRIVERS = {
 }
 
 # 字段别名 -> 质控软件标准字段
-STD_FIELDS = ["report_text", "patient", "gender", "age", "modality", "applied_site", "ts"]
+# report_doctor / reviewer 为可选列（2026-12 新增）：RIS 直连时用它把样本归属到
+# 「报告医师」而不是笼统的 "ris-poll"，否则「责任到人」在 RIS 场景下是空的。
+# 院内 SQL 不返回这两列也照常工作（缺列填空串）。
+STD_FIELDS = ["report_text", "patient", "gender", "age", "modality", "applied_site",
+              "ts", "report_doctor", "reviewer"]
 
 DEFAULT_CONFIG = {
     "db_type": "sqlserver",
