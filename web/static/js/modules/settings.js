@@ -1,4 +1,4 @@
-import { toast, apiFetch, escapeHtml, confirmAction, APP_SETTINGS, AUTH, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
+import { toast, apiFetch, escapeHtml, confirmAction, topModalOverlay, APP_SETTINGS, AUTH, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
 
 // ==================== 系统设置（真实持久化） ====================
 async function loadSettings(applyUI = true) {
@@ -279,12 +279,18 @@ document.addEventListener('keydown', function(e) {
     SHORTCUT_ACTIONS[action].run();
     return;
   }
-  // Esc 为固定行为：先关 OCR 模态，否则在工作区清空录入
+  // Esc 为固定行为：关掉最上层可关闭的模态（确认框 / OCR / 设置 / 规则 /
+  // 导出 / 样本 / 更新…），一个模态都没有时才在工作区清空录入。
+  // 走各自的 .modal-close，清理逻辑不重复实现；lockModal 无关闭按钮，不受影响。
   if (e.key === 'Escape') {
-    const cm = document.getElementById('confirmModal');
-    if (cm && cm.style.display === 'flex') { e.preventDefault(); confirmModalResolve(false); return; }
-    if (document.getElementById('ocrModal').style.display === 'flex') closeOcrModal();
-    else if (document.getElementById('page-qc').classList.contains('active')) clearInput();
+    const ov = topModalOverlay(true);
+    if (ov) {
+      e.preventDefault();
+      const btn = ov.querySelector('.modal-close');
+      if (btn) btn.click();
+      return;
+    }
+    if (document.getElementById('page-qc').classList.contains('active')) clearInput();
   }
 });
 

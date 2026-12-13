@@ -105,6 +105,79 @@ function confirmModalResolve(val) {
   }
 }
 
+// ==================== 模态键盘与焦点管理 ====================
+// 检查单里两处欠账：Esc 只认 OCR/确认框，其它模态关不掉；模态打开时焦点
+// 没进去，Tab 会一路跳到被遮住的底层页面。
+let _modalOpener = null;
+
+// 最上层可见模态。onlyDismissable=true 只认带 .modal-close 的——lockModal
+// 是会话锁，既不能被 Esc 关掉，也不该把焦点交出去。
+function topModalOverlay(onlyDismissable) {
+  const list = [...document.querySelectorAll('.modal-overlay')].filter(el => {
+    if (getComputedStyle(el).display === 'none') return false;
+    return !onlyDismissable || !!el.querySelector('.modal-close');
+  });
+  return list[list.length - 1] || null;
+}
+
+function _focusables(root) {
+  return [...root.querySelectorAll(
+    'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),' +
+    'textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+  )].filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 || r.height > 0;
+  });
+}
+
+function _onModalShown(ov) {
+  if (ov.contains(document.activeElement)) return;   // 调用方已自行聚焦（如确认框）
+  if (!_modalOpener || !_modalOpener.isConnected) _modalOpener = document.activeElement;
+  const first = _focusables(ov)[0];
+  if (first) first.focus({ preventScroll: true });
+}
+
+function _onModalHidden() {
+  const still = topModalOverlay(false);   // 还有下层模态开着 → 焦点还给它
+  if (still) {
+    const f = _focusables(still)[0];
+    if (f) f.focus({ preventScroll: true });
+    return;
+  }
+  const o = _modalOpener;
+  _modalOpener = null;
+  if (o && o.isConnected) o.focus({ preventScroll: true });   // 归还给触发控件
+}
+
+const _modalObserver = new MutationObserver(muts => {
+  for (const m of muts) {
+    const el = m.target;
+    if (!el.classList || !el.classList.contains('modal-overlay')) continue;
+    if (getComputedStyle(el).display !== 'none') _onModalShown(el);
+    else _onModalHidden();
+  }
+});
+document.querySelectorAll('.modal-overlay').forEach(el => {
+  _modalObserver.observe(el, { attributes: true, attributeFilter: ['style'] });
+});
+
+// Tab 在模态内循环：已在模态里就首尾互跳，跑到模态外（或压根没进去）就拉回来
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return;
+  if (document.querySelector('.sc-rebind.capturing')) return;   // 快捷键捕获中让路
+  const ov = topModalOverlay(false);
+  if (!ov) return;
+  const items = _focusables(ov);
+  if (!items.length) { e.preventDefault(); return; }
+  const first = items[0], last = items[items.length - 1];
+  const inside = ov.contains(document.activeElement);
+  if (e.shiftKey) {
+    if (!inside || document.activeElement === first) { e.preventDefault(); last.focus(); }
+  } else if (!inside || document.activeElement === last) {
+    e.preventDefault(); first.focus();
+  }
+});
+
 function animateNumber(elId, target) {
   const el = document.getElementById(elId);
   const start = parseInt(el.textContent) || 0;
@@ -193,7 +266,7 @@ function comboEquals(sc, evt) {
 }
 
 
-Object.assign(window, { confirmModalResolve, toggleTheme, APP_SETTINGS, AUTH });
+Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_SETTINGS, AUTH });
 
 // ====== module: shell.js ======
 
@@ -2999,12 +3072,18 @@ document.addEventListener('keydown', function(e) {
     SHORTCUT_ACTIONS[action].run();
     return;
   }
-  // Esc 为固定行为：先关 OCR 模态，否则在工作区清空录入
+  // Esc 为固定行为：关掉最上层可关闭的模态（确认框 / OCR / 设置 / 规则 /
+  // 导出 / 样本 / 更新…），一个模态都没有时才在工作区清空录入。
+  // 走各自的 .modal-close，清理逻辑不重复实现；lockModal 无关闭按钮，不受影响。
   if (e.key === 'Escape') {
-    const cm = document.getElementById('confirmModal');
-    if (cm && cm.style.display === 'flex') { e.preventDefault(); confirmModalResolve(false); return; }
-    if (document.getElementById('ocrModal').style.display === 'flex') closeOcrModal();
-    else if (document.getElementById('page-qc').classList.contains('active')) clearInput();
+    const ov = topModalOverlay(true);
+    if (ov) {
+      e.preventDefault();
+      const btn = ov.querySelector('.modal-close');
+      if (btn) btn.click();
+      return;
+    }
+    if (document.getElementById('page-qc').classList.contains('active')) clearInput();
   }
 });
 

@@ -89,3 +89,17 @@ def test_bundle_auto_update_check_wiring():
     assert "if (!AUTH.empId || !_updCheckDue()) return false;" in text, \
         "自动检查缺少登录态 / 24h 节流守卫"
     assert "_startAutoUpdateCheck();" in text, "未在 refreshUserUI 接入自动检查"
+
+
+def test_modal_keyboard_contract():
+    """模态键盘契约：Esc 关任意可关闭模态 + Tab 焦点陷阱 + 焦点归还。
+
+    原先 Esc 只认 OCR/确认框（设置、规则、导出、样本、更新都关不掉），
+    且打开模态时焦点留在底层页面，Tab 会跳进被遮住的内容。
+    """
+    text = open(_BUNDLE, encoding="utf-8").read()
+    assert "key !== 'Tab'" in text, "缺少 Tab 焦点陷阱"
+    assert "topModalOverlay(true)" in text, "Esc 未走通用模态关闭"
+    assert "_modalObserver" in text, "缺少模态开/关的焦点观察器"
+    assert ".sc-rebind.capturing" in text, "快捷键捕获时焦点陷阱未让路"
+    assert "function topModalOverlay(" in text, "topModalOverlay 未打进产物"
