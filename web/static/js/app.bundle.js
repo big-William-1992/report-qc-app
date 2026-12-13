@@ -1427,15 +1427,25 @@ async function loadRules() {
       return;
     }
 
-    tbody.innerHTML = rules.map(r => `
+    tbody.innerHTML = rules.map(r => {
+      // 仅三档真开关（R16/R19/R22-SIZE-MISSING）可显示启用/禁用；其余规则引擎恒定启用，
+      // 显示"内置"避免暗示用户可关闭（旧实现恒显示"启用"，是假开关）。
+      let status;
+      if (r.configurable) {
+        status = `<span class="tag ${r.enabled !== false ? 'success' : 'warning'}">${r.enabled !== false ? '启用' : '禁用'}</span>`;
+      } else {
+        status = '<span class="tag info" title="该规则由引擎恒定执行，不可单独关闭">内置</span>';
+      }
+      return `
       <tr>
         <td style="font-family:monospace;font-size:12px;">${r.rule_id||'--'}</td>
         <td>${r.name||'--'}</td>
         <td><span class="tag info">${r.category||'--'}</span></td>
         <td><span class="tag ${r.severity==='critical'?'danger':r.severity==='warning'?'warning':'info'}">${r.severity||'info'}</span></td>
-        <td><span class="tag ${r.enabled!==false?'success':'warning'}">${r.enabled!==false?'启用':'禁用'}</span></td>
+        <td>${status}</td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
   } catch(e) { console.error(e); }
 }
 
@@ -1630,7 +1640,12 @@ async function loadDashboard() {
     animateNumber('statTotal', stats.total || 0);
     animateNumber('statToday', stats.today || 0);
     animateNumber('statWeek', stats.this_week || 0);
-    const passRate = stats.total ? ((1 - (stats.by_severity?.critical||0)/stats.total)*100).toFixed(1) : '--';
+    // 通过率 = 未出现高(红)/中(橙)级错误的报告占比。by_severity 按"最严重级别"分桶，
+    // critical+warning+info=total；info 桶含"仅低危提示/完全无问题"，计为通过。
+    // 旧实现仅 1-critical/total，把 warning 级错误（如描述-结论矛盾）漏算为通过，虚高。
+    const bySev = stats.by_severity || {};
+    const failed = (Number(bySev.critical) || 0) + (Number(bySev.warning) || 0);
+    const passRate = stats.total ? ((stats.total - failed) / stats.total * 100).toFixed(1) : '--';
     document.getElementById('statPassRate').textContent = passRate + '%';
 
     // 模态分布柱状图

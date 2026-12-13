@@ -41,6 +41,7 @@ from .rules_consistency import ConsistencyRulesMixin
 from .rules_size import SizeRulesMixin
 from .rules_sentence import SentenceRulesMixin
 from .rules_template import TemplateRulesMixin
+from .rules_critical import CriticalRulesMixin
 
 class _KG:
     def expected_gender_for_organ(self, organ: str) -> Optional[str]:
@@ -68,7 +69,8 @@ class _KG:
 # ----------------------------- 评分与统计 -----------------------------
 
 class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
-                 SizeRulesMixin, SentenceRulesMixin, TemplateRulesMixin):
+                 SizeRulesMixin, SentenceRulesMixin, TemplateRulesMixin,
+                 CriticalRulesMixin):
     def __init__(self):
         self.kg = _KG()
         self.rules_config = load_rules_config()
@@ -111,6 +113,7 @@ class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
                   + self._r22_lesion_size(text, secs)  # E1 2026-08-18：复用上方 secs，避免重复切分
                   + self._r24_advice_conflict(text)   # R24 建议强度矛盾（2026-08-23 新增）
                   + self._r25_temporal_direction(text)  # R25 时序方向矛盾（2026-08-23 新增）
+                  + self._r26_critical_value(text, secs)  # R26 危急值提示（2026-12-13 新增）
                   + (self._r19_homophone(text)
                      if self.rules_config.get("enable_r19", True) else [])
                   + (self._r16_followup_timeframe(text)

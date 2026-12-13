@@ -189,7 +189,12 @@ async function loadDashboard() {
     animateNumber('statTotal', stats.total || 0);
     animateNumber('statToday', stats.today || 0);
     animateNumber('statWeek', stats.this_week || 0);
-    const passRate = stats.total ? ((1 - (stats.by_severity?.critical||0)/stats.total)*100).toFixed(1) : '--';
+    // 通过率 = 未出现高(红)/中(橙)级错误的报告占比。by_severity 按"最严重级别"分桶，
+    // critical+warning+info=total；info 桶含"仅低危提示/完全无问题"，计为通过。
+    // 旧实现仅 1-critical/total，把 warning 级错误（如描述-结论矛盾）漏算为通过，虚高。
+    const bySev = stats.by_severity || {};
+    const failed = (Number(bySev.critical) || 0) + (Number(bySev.warning) || 0);
+    const passRate = stats.total ? ((stats.total - failed) / stats.total * 100).toFixed(1) : '--';
     document.getElementById('statPassRate').textContent = passRate + '%';
 
     // 模态分布柱状图

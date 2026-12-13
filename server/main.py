@@ -400,13 +400,24 @@ def submit_feedback(req: FeedbackReq,
 
 @app.get("/api/v1/feedback/stats")
 def feedback_stats(emp: str = Depends(require_emp_local)):
-    """反馈计数(驾驶舱展示用)。"""
+    """反馈计数(驾驶舱 + 审核页共用)。
+    2026-12-13 合并两套统计源：badcase_store（误报👎/漏报➕ 计数 by_type/last_7d）
+    + feedback_collector（R19 待审队列 pending/reviewed/true_typo…）。
+    此前只返回 badcase_store 口径，审核页读 pending 恒为 0，徽章永不亮。
+    两源任一失败按空值降级，不影响另一源。"""
+    data = {"total": 0, "by_type": {}, "last_7d": 0,
+            "pending": 0, "reviewed": 0, "true_typo": 0, "false_positive": 0, "skipped": 0}
     try:
-        from badcase_store import stats
-        return _envelope(True, "OK", stats())
+        from badcase_store import stats as _bs_stats
+        data.update(_bs_stats())
     except Exception:
         from log_utils import log_quiet; log_quiet(__name__)
-        return _envelope(True, "OK", {"total": 0, "by_type": {}, "last_7d": 0})
+    try:
+        from feedback_collector import get_stats as _fc_stats
+        data.update(_fc_stats())
+    except Exception:
+        from log_utils import log_quiet; log_quiet(__name__)
+    return _envelope(True, "OK", data)
 
 
 @app.get("/api/v1/feedback/export")
@@ -420,39 +431,79 @@ def feedback_export(limit: int = 1000,
     return JSONResponse(content=body or "", media_type="application/x-ndjson")
 
 
+@app.get("/api/v1/feedback/pending")
+def feedback_pending(limit: int = 0, emp: str = Depends(require_emp_local)):
+    """待审核 badcase 列表（反馈审核页 R19 闭环入口，2026-12-13 恢复）。
+    源为 feedback_collector.collect() 写入的 pending.json（质控时自动沉淀的误报/漏报）。"""
+    try:
+        from feedback_collector import get_pending
+        return _envelope(True, "OK", get_pending(limit=limit))
+    except Exception:
+        from log_utils import log_quiet; log_quiet(__name__)
+        return _envelope(True, "OK", [])
+
+
+@app.post("/api/v1/feedback/review")
+def feedback_review(req: Dict[str, Any], emp: str = Depends(require_emp_local)):
+    """审核单条 badcase（y=真错字/n=误报/s=跳过），实时回写白名单/学习错别字（2026-12-13 恢复）。"""
+    from feedback_collector import review_one
+    item_id = (req or {}).get("item_id", "")
+    verdict = (req or {}).get("verdict", "")
+    note = (req or {}).get("note", "") or ""
+    if verdict not in ("y", "n", "s"):
+        return _envelope(False, "ERR", {}, "审核结论无效（应为 y/n/s）")
+    ok = review_one(item_id, verdict, note)
+    if not ok:
+        return _envelope(False, "ERR", {}, "记录不存在或已审核")
+    log_audit(emp, "feedback_reviewed",
+              {"item_id": item_id, "verdict": verdict}, "")
+    return _envelope(True, "已审核", {"item_id": item_id, "verdict": verdict})
+
+
+@app.post("/api/v1/feedback/apply")
+def feedback_apply(dry_run: bool = True, emp: str = Depends(require_emp_local)):
+    """把已确认误报词（verdict=n）写入白名单（2026-12-13 恢复）。dry_run=True 仅预览。"""
+    from feedback_collector import apply_delta
+    added, removed = apply_delta(dry_run=dry_run)
+    return _envelope(True, "OK", {"added": added, "removed": removed})
+
+
 @app.get("/api/v1/qc/rules")
 def qc_rules_get():
     """返回规则元信息列表（供前端规则维护页展示；更新配置走 PUT）。
-    ⚠️ 此表与引擎产出需人工同步，缺失会导致 /api/v1/qc/rules 元信息不全。
-    2026-08-18 同步：清单改为规则合并后的实际产出 rule_id，severity 与引擎口径
-    （high/medium/low）一致；R7/R11/R13/R20 已合并或预留，不再单列。"""
+    ⚠️ 此表与引擎产出需人工同步。2026-12-13 校准：severity 逐条对齐引擎实际产出口径；
+    R9/R10 为配置驱动（默认 medium/low），R12 存在 high/medium 两档（取高档展示）。
+    `configurable` 仅对真正有 config 开关的规则为 True（R16 enable_r16 / R19 enable_r19 /
+    R22-SIZE-MISSING require_lesion_size）；其余规则引擎恒定启用，前端不再展示会误导的"禁用"。"""
     rule_meta = [
-        {"rule_id": "R1-GENDER",      "name": "性别矛盾",         "category": "准确性", "severity": "high",    "enabled": True},
-        {"rule_id": "R2-LATERALITY",  "name": "左右侧混淆",       "category": "准确性", "severity": "high",    "enabled": True},
-        {"rule_id": "R3-SCORE",       "name": "评分缺失",         "category": "规范性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R4-UNIT",        "name": "计量单位错误",     "category": "准确性", "severity": "low",     "enabled": True},
-        {"rule_id": "R5-CONSISTENCY", "name": "描述-结论矛盾",    "category": "准确性", "severity": "high",    "enabled": True},
-        {"rule_id": "R6-SITE",        "name": "登记部位不符",     "category": "完整性", "severity": "high",    "enabled": True},
-        {"rule_id": "R8-TYPO",        "name": "同音错别字",       "category": "准确性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R9-CONFLICT",    "name": "自定义互斥冲突",   "category": "准确性", "severity": "high",    "enabled": True},
-        {"rule_id": "R10-TEMPLATE",   "name": "模板合规",         "category": "规范性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R12-SENTENCE",   "name": "句内自相矛盾",     "category": "准确性", "severity": "high",    "enabled": True},
-        {"rule_id": "R14-NATURE",     "name": "良恶性定性矛盾",   "category": "准确性", "severity": "high",    "enabled": True},
-        {"rule_id": "R14-COUNT",      "name": "病灶数量矛盾",     "category": "准确性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R15-NORMAL",     "name": "段首正常段内阳性", "category": "准确性", "severity": "high",    "enabled": True},
-        {"rule_id": "R15-PRESENCE",   "name": "先见后无",         "category": "准确性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R16-FOLLOWUP",   "name": "随访时限缺失",     "category": "及时性", "severity": "low",     "enabled": False},
-        {"rule_id": "R17-PERREGION",  "name": "逐部位描述-结论矛盾", "category": "准确性", "severity": "high", "enabled": True},
-        {"rule_id": "R18-COVERAGE",   "name": "部位器官漏写",     "category": "完整性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R19-HOMOPHONE",  "name": "形近错字",         "category": "准确性", "severity": "low",     "enabled": True},
-        {"rule_id": "R21-GENDER-SITE","name": "性别-部位联动",    "category": "规范性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R22-SIZE",       "name": "尺寸-术语一致性",  "category": "规范性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R22-UNIT",       "name": "尺寸单位规范",     "category": "规范性", "severity": "low",     "enabled": True},
+        {"rule_id": "R1-GENDER",      "name": "性别矛盾",         "category": "准确性", "severity": "high",    "enabled": True,  "configurable": False},
+        {"rule_id": "R2-LATERALITY",  "name": "左右侧混淆",       "category": "准确性", "severity": "high",    "enabled": True,  "configurable": False},
+        {"rule_id": "R3-SCORE",       "name": "评分缺失",         "category": "规范性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R4-UNIT",        "name": "计量单位错误",     "category": "准确性", "severity": "low",     "enabled": True,  "configurable": False},
+        {"rule_id": "R5-CONSISTENCY", "name": "描述-结论矛盾",    "category": "准确性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R6-SITE",        "name": "登记部位不符",     "category": "完整性", "severity": "high",    "enabled": True,  "configurable": False},
+        {"rule_id": "R8-TYPO",        "name": "同音错别字",       "category": "准确性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R9-CONFLICT",    "name": "自定义互斥冲突",   "category": "准确性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R10-TEMPLATE",   "name": "模板合规",         "category": "规范性", "severity": "low",     "enabled": True,  "configurable": False},
+        {"rule_id": "R12-SENTENCE",   "name": "句内自相矛盾",     "category": "准确性", "severity": "high",    "enabled": True,  "configurable": False},
+        {"rule_id": "R14-NATURE",     "name": "良恶性定性矛盾",   "category": "准确性", "severity": "high",    "enabled": True,  "configurable": False},
+        {"rule_id": "R14-COUNT",      "name": "病灶数量矛盾",     "category": "准确性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R15-NORMAL",     "name": "段首正常段内阳性", "category": "准确性", "severity": "high",    "enabled": True,  "configurable": False},
+        {"rule_id": "R15-PRESENCE",   "name": "先见后无",         "category": "准确性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R16-FOLLOWUP",   "name": "随访时限缺失",     "category": "及时性", "severity": "low",     "enabled": False, "configurable": True},
+        {"rule_id": "R17-PERREGION",  "name": "逐部位描述-结论矛盾", "category": "准确性", "severity": "high", "enabled": True,  "configurable": False},
+        {"rule_id": "R18-COVERAGE",   "name": "部位器官漏写",     "category": "完整性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R19-HOMOPHONE",  "name": "形近错字",         "category": "准确性", "severity": "low",     "enabled": True,  "configurable": True},
+        {"rule_id": "R21-GENDER-SITE","name": "性别-部位联动",    "category": "规范性", "severity": "high",    "enabled": True,  "configurable": False},
+        {"rule_id": "R22-SIZE",       "name": "尺寸-术语一致性",  "category": "规范性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R22-QUAL",       "name": "定性-尺寸矛盾",    "category": "准确性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R22-UNIT",       "name": "尺寸单位规范",     "category": "规范性", "severity": "low",     "enabled": True,  "configurable": False},
         # R22-SIZE-MISSING 默认关（engine require_lesion_size 缺省 False），与引擎口径一致
-        {"rule_id": "R22-SIZE-MISSING", "name": "病灶缺尺寸",     "category": "完整性", "severity": "low",     "enabled": False},
-        {"rule_id": "R23-TRADITIONAL",  "name": "繁体字提示",     "category": "规范性", "severity": "low",     "enabled": True},
-        {"rule_id": "R24-ADVICE",       "name": "建议强度矛盾",   "category": "准确性", "severity": "high",    "enabled": True},
-        {"rule_id": "R25-TEMPORAL",     "name": "时序方向矛盾",   "category": "准确性", "severity": "medium",  "enabled": True},
+        {"rule_id": "R22-SIZE-MISSING", "name": "病灶缺尺寸",     "category": "完整性", "severity": "low",     "enabled": False, "configurable": True},
+        {"rule_id": "R23-TRADITIONAL",  "name": "繁体字提示",     "category": "规范性", "severity": "low",     "enabled": True,  "configurable": False},
+        {"rule_id": "R24-ADVICE",       "name": "建议强度矛盾",   "category": "准确性", "severity": "high",    "enabled": True,  "configurable": False},
+        {"rule_id": "R25-TEMPORAL",     "name": "时序方向矛盾",   "category": "准确性", "severity": "medium",  "enabled": True,  "configurable": False},
+        {"rule_id": "R26-CRITICAL",     "name": "危急值提示",     "category": "及时性", "severity": "high",    "enabled": True,  "configurable": False},
     ]
     return _envelope(True, "OK", rule_meta)
 
@@ -1000,6 +1051,46 @@ def account_create(req: AccountCreate, request: Request, response: Response,
     return _envelope(True, "OK",
                      {"token": token, "emp_id": req.emp_id, "name": req.name,
                       "role": accounts.get_role(req.emp_id)}, msg)
+
+
+@app.post("/api/v1/accounts/register")
+def account_register(req: RegisterReq, request: Request):
+    """登录页自助注册（2026-12-13 恢复）：始终创建 doctor 角色，绝不授予 admin。
+    仅在系统中已有账号时开放（首账号仍走 /accounts 引导建 admin）。"""
+    _client_ip = request.client.host if request.client else ""
+    if accounts.count_accounts() == 0:
+        return _envelope(False, "ERR", {},
+                         "系统尚未初始化，请先创建首个管理员账号")
+    emp_id = (req.emp_id or "").strip()
+    if accounts.account_exists(emp_id):
+        return _envelope(False, "ERR", {}, f"工号「{emp_id}」已存在")
+    ok, msg = accounts.create_account(emp_id, req.password, req.name, role="doctor")
+    if not ok:
+        return _envelope(False, "ERR", {}, msg)
+    log_audit(emp_id, "account_registered", {"target": emp_id}, _client_ip)
+    return _envelope(True, "OK", {"emp_id": emp_id, "role": "doctor"}, "注册成功，请用新账号登录")
+
+
+@app.post("/api/v1/accounts/change-password")
+def account_change_password(req: ChangePwdReq, request: Request):
+    """登录页自助修改密码（需校验旧密码，2026-12-13 恢复）。"""
+    _client_ip = request.client.host if request.client else ""
+    emp_id = (req.emp_id or "").strip()
+    if _login_locked(emp_id):
+        log_audit(emp_id, "login_locked", {}, _client_ip)
+        return _envelope(False, "ERR", {}, "失败次数过多，请稍后再试")
+    if not accounts.verify_account(emp_id, req.old_password):
+        _record_login_failure(emp_id)
+        log_audit(emp_id, "password_change_failed", {}, _client_ip)
+        return _envelope(False, "ERR", {}, "工号或旧密码错误")
+    if len(req.new_password or "") < 6:
+        return _envelope(False, "ERR", {}, "新密码至少 6 位")
+    ok, msg = accounts.reset_password(emp_id, req.new_password)
+    if not ok:
+        return _envelope(False, "ERR", {}, msg)
+    _clear_login_failures(emp_id)
+    log_audit(emp_id, "password_changed", {}, _client_ip)
+    return _envelope(True, "OK", {}, "密码已修改，请用新密码登录")
 
 
 # 登录失败限速：统一走 server.deps 的 emp_id 内存限流（测试可直接重置 main._LOGIN_FAIL）

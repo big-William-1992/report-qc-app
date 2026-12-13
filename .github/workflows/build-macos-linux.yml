@@ -59,6 +59,12 @@ jobs:
         # app.bundle.js 必须由 tools/rebuild_bundle.py 从 modules/*.js 生成；
         # 手工拼接漏剥 import/export 会让经典脚本直接 SyntaxError。
         run: python3 tools/rebuild_bundle.py --check
+      - name: 单元测试闸（pytest 全量，阻断）
+        # 2026-12-13 新增：此前 macOS 构建流水线打包前不跑测试，规则引擎回归
+        # 只能在 Windows 任务里发现。规则改动必须全绿才能出包。
+        run: |
+          python -m pip install pytest
+          python -m pytest tests/ -q --tb=short
       - name: Build app (PyInstaller → dist/报告质控软件.app)
         run: python -m PyInstaller build/report_qc.spec --noconfirm --clean
       - name: Verify bundle (OCR 模型 + server + web 前端, 非阻断)

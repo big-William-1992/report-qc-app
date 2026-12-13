@@ -203,4 +203,5 @@ __all__ = [
     "SampleReportExportReq", "QcReportExportReq", "QueueItemReq",
     "ScreenRegion", "ScreenOCRReq", "OCRMetaReq",
     "LearnTypoReq", "TypoItemReq", "TypoBatchImportReq",
+    "RegisterReq", "ChangePwdReq",
 ]

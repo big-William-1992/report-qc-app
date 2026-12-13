@@ -453,15 +453,25 @@ async function loadRules() {
       return;
     }
 
-    tbody.innerHTML = rules.map(r => `
+    tbody.innerHTML = rules.map(r => {
+      // 仅三档真开关（R16/R19/R22-SIZE-MISSING）可显示启用/禁用；其余规则引擎恒定启用，
+      // 显示"内置"避免暗示用户可关闭（旧实现恒显示"启用"，是假开关）。
+      let status;
+      if (r.configurable) {
+        status = `<span class="tag ${r.enabled !== false ? 'success' : 'warning'}">${r.enabled !== false ? '启用' : '禁用'}</span>`;
+      } else {
+        status = '<span class="tag info" title="该规则由引擎恒定执行，不可单独关闭">内置</span>';
+      }
+      return `
       <tr>
         <td style="font-family:monospace;font-size:12px;">${r.rule_id||'--'}</td>
         <td>${r.name||'--'}</td>
         <td><span class="tag info">${r.category||'--'}</span></td>
         <td><span class="tag ${r.severity==='critical'?'danger':r.severity==='warning'?'warning':'info'}">${r.severity||'info'}</span></td>
-        <td><span class="tag ${r.enabled!==false?'success':'warning'}">${r.enabled!==false?'启用':'禁用'}</span></td>
+        <td>${status}</td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
   } catch(e) { console.error(e); }
 }
 
