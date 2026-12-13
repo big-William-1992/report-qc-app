@@ -283,7 +283,8 @@ async function loadUsers() {
         .concat(depts.map(dp =>
           `<option value="${dp.id}" ${u.dept_id === dp.id ? 'selected' : ''}>${escapeHtml(dp.name)}</option>`))
         .join('');
-      return `
+      // 这些计算必须在 return 模板字面量之前：写进模板里会把整段 JS 当成字符串，
+      // 且未闭合的反引号会让 app.bundle.js 直接 SyntaxError（整个 SPA 白屏）。
       const isSelf = u.emp_id === AUTH.empId;
       const statusTag = u.disabled
         ? '<span class="tag warning">已停用</span>'
@@ -3757,3 +3758,9 @@ async function loadChangelog() {
 
 
 Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, refreshLicenseInfo, loadChangelog });
+
+// 启动闸门（首次运行必须走到：免责 → 建号/登录）。
+// app.bundle.js 只拼接 modules/*.js，带不进 app.js 里的 `bootstrapGate();`，
+// 此前启动调用整体丢失 → 全新安装直接落进工作台且「未登录」，闸门永远不出现。
+// auth.js 在 MODULE_ORDER 中最后，脚本又位于 body 末尾，DOM 已就绪。
+bootstrapGate();

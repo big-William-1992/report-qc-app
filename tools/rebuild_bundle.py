@@ -21,11 +21,18 @@ SyntaxError（`Identifier 'toast' has already been declared`），整个界面�
 ------
 1. 产物中不得残留顶层 import/export；
 2. 顶层 const/let/class 不得重复声明（多个模块合并进同一作用域，重复即 SyntaxError）；
-3. 顶层 function 重复声明只告警（后定义覆盖前定义，AGENTS.md §4 认为一般无害）。
+3. 顶层 function 重复声明只告警（后定义覆盖前定义，AGENTS.md §4 认为一般无害）；
+4. **真解析**：本机有 node 时执行 `node --check`（2026-12 加）——正则查不出
+   括号/反引号不配对，曾有模块把语句写进模板字面量，产物整体 SyntaxError、
+   整个 SPA 白屏，而前 3 项校验全绿。
 """
 import argparse
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # 依赖顺序：被依赖者在前。与 web/static/js/app.js 的 import 顺序保持一致。
@@ -124,6 +131,28 @@ def validate(bundle, root):
     return errors, warnings
 
 
+def parse_check(bundle):
+    """用 node --check 真解析产物；无 node 返回 None（跳过），失败返回 stderr。"""
+    if not shutil.which("node"):
+        return None
+    fd, path = tempfile.mkstemp(suffix=".js", prefix="bundle_check_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(bundle)
+        r = subprocess.run(["node", "--check", path],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            return (r.stderr or r.stdout or "node --check 失败（无输出）").strip()
+        return None
+    except Exception as e:  # noqa: BLE001
+        return f"node --check 执行失败：{e}"
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -155,6 +184,12 @@ def main():
         for e in errors:
             print(f"❌ {e}", file=sys.stderr)
         raise SystemExit("bundle 校验失败，未写入")
+
+    parse_err = parse_check(bundle)
+    if parse_err:
+        for line in parse_err.splitlines():
+            print(f"❌ {line}", file=sys.stderr)
+        raise SystemExit("bundle 语法校验失败（node --check），未写入")
 
     if args.check:
         current = out_path.read_text(encoding="utf-8") if out_path.is_file() else ""

@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""前端产物门禁：模块语法 + bundle 同步 + 真解析。
+
+背景（2026-12）：shell.js 曾把语句写进模板字面量，产生未闭合反引号，
+app.bundle.js 整体 SyntaxError → SPA 白屏。tools/rebuild_bundle.py 的正则
+校验（import/export 残留、顶层重复声明）查不出这种错误，测试也全绿，
+直到用 node 才发现。这里把「真解析」补进测试，杜绝再次带病发布。
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_MODULES = os.path.join(_ROOT, "web", "static", "js", "modules")
+_BUNDLE = os.path.join(_ROOT, "web", "static", "js", "app.bundle.js")
+_NODE = shutil.which("node")
+
+
+def _node_check(path):
+    r = subprocess.run([_NODE, "--check", path],
+                       capture_output=True, text=True, timeout=60)
+    return r.returncode, (r.stderr or r.stdout or "").strip()
+
+
+def test_bundle_in_sync_with_modules():
+    """modules/*.js 改了必须重新跑 tools/rebuild_bundle.py。"""
+    r = subprocess.run(
+        [sys.executable, os.path.join(_ROOT, "tools", "rebuild_bundle.py"),
+         "--check"],
+        capture_output=True, text=True, cwd=_ROOT, timeout=120)
+    assert r.returncode == 0, (
+        f"bundle 与模块不同步或校验失败：\n{r.stdout}\n{r.stderr}")
+
+
+@pytest.mark.skipif(not _NODE, reason="本机无 node，跳过 JS 语法解析")
+def test_every_module_parses():
+    failures = []
+    for name in sorted(os.listdir(_MODULES)):
+        if not name.endswith(".js"):
+            continue
+        rc, err = _node_check(os.path.join(_MODULES, name))
+        if rc != 0:
+            failures.append(f"{name}:\n{err}")
+    assert not failures, "模块存在语法错误：\n" + "\n".join(failures)
+
+
+@pytest.mark.skipif(not _NODE, reason="本机无 node，跳过 JS 语法解析")
+def test_bundle_parses():
+    """整包必须能被当成经典脚本解析（AGENTS.md §1：不能是 ES 模块）。"""
+    assert os.path.isfile(_BUNDLE), "缺少 app.bundle.js"
+    rc, err = _node_check(_BUNDLE)
+    assert rc == 0, f"app.bundle.js 语法错误：\n{err}"
+
+
+@pytest.mark.skipif(not _NODE, reason="本机无 node，跳过 JS 语法解析")
+def test_bundle_has_no_module_syntax():
+    """产物必须是经典脚本：file:// 下 ES 模块会被 CORS 拦截。"""
+    text = open(_BUNDLE, encoding="utf-8").read()
+    for i, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        assert not (s.startswith("import ") or s.startswith("export ")), \
+            f"第 {i} 行残留模块语法：{s[:80]}"

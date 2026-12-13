@@ -86,7 +86,8 @@ async function loadUsers() {
         .concat(depts.map(dp =>
           `<option value="${dp.id}" ${u.dept_id === dp.id ? 'selected' : ''}>${escapeHtml(dp.name)}</option>`))
         .join('');
-      return `
+      // 这些计算必须在 return 模板字面量之前：写进模板里会把整段 JS 当成字符串，
+      // 且未闭合的反引号会让 app.bundle.js 直接 SyntaxError（整个 SPA 白屏）。
       const isSelf = u.emp_id === AUTH.empId;
       const statusTag = u.disabled
         ? '<span class="tag warning">已停用</span>'

@@ -502,3 +502,9 @@ async function loadChangelog() {
 export { bootstrapGate };
 
 Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, refreshLicenseInfo, loadChangelog });
+
+// 启动闸门（首次运行必须走到：免责 → 建号/登录）。
+// app.bundle.js 只拼接 modules/*.js，带不进 app.js 里的 `bootstrapGate();`，
+// 此前启动调用整体丢失 → 全新安装直接落进工作台且「未登录」，闸门永远不出现。
+// auth.js 在 MODULE_ORDER 中最后，脚本又位于 body 末尾，DOM 已就绪。
+bootstrapGate();
