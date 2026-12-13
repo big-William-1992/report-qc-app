@@ -219,6 +219,7 @@ function refreshUserUI() {
   if (AUTH.empId) {
     const u = document.getElementById('mUser'); if (u) u.value = AUTH.empId;
     if (APP_SETTINGS) APP_SETTINGS.emp_id = AUTH.empId;
+    _startAutoUpdateCheck();   // 已进入工作台：启动时查一次，之后每 24h 复查
   }
 }
 
@@ -433,6 +434,7 @@ async function checkForUpdate() {
     const d = await res.json();
     if (!d.ok) throw new Error(d.message || '检查失败');
     const info = d.data || {};
+    localStorage.setItem(_UPD_CHECK_KEY, String(Date.now()));   // 手动查过，24h 内不再自动查
     if (info.status === 'update') {
       openUpdateModal(info);
     } else if (info.status === 'latest') {
@@ -445,6 +447,39 @@ async function checkForUpdate() {
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+// ── 自动检查（VERSION_LIFECYCLE §5 更新流程第 1 步：启动时 + 每 24 小时）──
+// 此前只有设置页的手动按钮，文档承诺的定时检查一直没实现。
+// 规则：24h 内不重复请求；请求失败不写时间戳（下次进入重试）；失败一律静默，
+// 自动检查不该打扰用户——只有手动点「检查更新」才报错。
+const _UPD_CHECK_KEY = 'xy-update-last-check';
+const _UPD_CHECK_MS = 24 * 60 * 60 * 1000;
+let _updTimer = null;
+
+function _updCheckDue() {
+  const last = parseInt(localStorage.getItem(_UPD_CHECK_KEY) || '0', 10) || 0;
+  return Date.now() - last >= _UPD_CHECK_MS;
+}
+
+async function autoCheckUpdate() {
+  if (!AUTH.empId || !_updCheckDue()) return false;
+  const ov = document.getElementById('onboardingOverlay');
+  if (ov && getComputedStyle(ov).display !== 'none') return false;  // 让路给首次引导，不写时间戳
+  try {
+    const res = await apiFetch('/api/v1/update/check');
+    const d = await res.json();
+    if (!d || !d.ok) return false;
+    localStorage.setItem(_UPD_CHECK_KEY, String(Date.now()));
+    if ((d.data || {}).status === 'update') openUpdateModal(d.data);
+    return true;
+  } catch (e) { return false; }
+}
+
+function _startAutoUpdateCheck() {
+  if (_updTimer) return;
+  _updTimer = setInterval(autoCheckUpdate, _UPD_CHECK_MS);
+  autoCheckUpdate();
 }
 
 function openUpdateModal(info) {

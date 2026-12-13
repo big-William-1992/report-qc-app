@@ -76,3 +76,16 @@ def test_bundle_runs_startup_gate():
     lines = open(_BUNDLE, encoding="utf-8").read().splitlines()
     calls = [i for i, line in enumerate(lines, 1) if line == "bootstrapGate();"]
     assert calls, "app.bundle.js 顶层缺少启动调用 bootstrapGate();"
+
+
+def test_bundle_auto_update_check_wiring():
+    """启动时 + 每 24h 自动检查更新必须接线（VERSION_LIFECYCLE §5 第 1 步）。
+
+    此前只有设置页的手动按钮，文档承诺的定时检查一直没实现。
+    """
+    text = open(_BUNDLE, encoding="utf-8").read()
+    assert "setInterval(autoCheckUpdate," in text, "缺少 24h 定时复查"
+    assert "xy-update-last-check" in text, "缺少 24h 去重时间戳"
+    assert "if (!AUTH.empId || !_updCheckDue()) return false;" in text, \
+        "自动检查缺少登录态 / 24h 节流守卫"
+    assert "_startAutoUpdateCheck();" in text, "未在 refreshUserUI 接入自动检查"
