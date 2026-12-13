@@ -1250,6 +1250,26 @@
   </div>
 </div>
 
+<!-- ========== 通用确认模态（core.js confirmAction / confirmModalResolve） ==========
+     2026-12 修复：这段结构此前从未写进 index.html，getElementById('confirmModal')
+     恒为 null → confirmAction() 直接 resolve(false)，全站 11 处确认框静默失效
+     （删除样本 / 恢复备份 / 停用账号 / 安装更新… 点了等于取消）。 -->
+<div class="modal-overlay" id="confirmModal" style="display:none">
+  <div class="modal" style="max-width:440px" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-header">
+      <h3 id="confirmModalTitle">请确认</h3>
+      <button class="modal-close" aria-label="关闭" onclick="confirmModalResolve(false)">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="confirmModalMsg" style="font-size:14px;line-height:1.7;color:var(--text-secondary);margin:0;white-space:pre-wrap;"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="confirmModalResolve(false)">取消</button>
+      <button class="btn btn-primary" id="confirmModalOk" onclick="confirmModalResolve(true)">确定</button>
+    </div>
+  </div>
+</div>
+
 <!-- Toast 容器 -->
 <div class="toast-container" id="toastContainer"></div>
 
