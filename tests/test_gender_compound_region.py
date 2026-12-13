@@ -51,3 +51,20 @@ def test_r18_pleural_effusion_chest_xray_no_false_positive():
 def test_r18_rib_fracture_chest_no_false_positive():
     f = _run("检查所见：右侧第5肋骨折。\n诊断印象：右肋骨折。", {"applied_site": "胸部"})
     assert not _has(f, "R18-COVERAGE"), [x.message for x in f]
+
+
+def test_r18_followup_comparison_exempt():
+    # 2026-12-13：复查/对比片只写变化，不逐字点名全部结构要素，不应报必查要素漏写
+    f1 = _run("检查所见：与2025-06-01片对比，右肺上叶结节较前增大。\n诊断印象：右肺结节较前增大，建议复查。",
+              {"applied_site": "胸部CT"})
+    assert not _has(f1, "R18-COVERAGE"), [x.message for x in f1]
+    f2 = _run("检查所见：与上次CT比较，右侧基底节区低密度灶较前无明显变化。\n诊断印象：腔隙性脑梗死，较前相仿。",
+              {"applied_site": "头颅CT"})
+    assert not _has(f2, "R18-COVERAGE"), [x.message for x in f2]
+
+
+def test_r18_normal_incomplete_still_fires():
+    # 非复查的普通不完整报告仍须报 R18（豁免不能过度放宽）
+    f = _run("检查所见：右肺上叶见磨玻璃影。\n诊断印象：磨玻璃结节，建议随访。",
+             {"applied_site": "胸部CT"})
+    assert _has(f, "R18-COVERAGE"), [x.message for x in f]

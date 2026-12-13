@@ -1,4 +1,4 @@
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
+import { toast, apiFetch, escapeHtml, confirmAction, APP_SETTINGS, AUTH, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
 
 // ==================== 系统设置（真实持久化） ====================
 async function loadSettings(applyUI = true) {
@@ -46,7 +46,67 @@ function openSettings() {
   populateLicenseSettings();   // 填授权状态 + 机器码
   if (typeof refreshLicenseInfo === 'function') refreshLicenseInfo();
   if (typeof loadChangelog === 'function') loadChangelog();
+  if (AUTH.role === 'admin') loadBackupStatus();   // 备份区仅管理员可见
   document.getElementById('settingsModal').style.display = 'flex';
+}
+
+// ==================== 数据备份与恢复（管理员） ====================
+function _fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + ' GB';
+  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + ' MB';
+  if (n >= 1 << 10) return (n / (1 << 10)).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+async function loadBackupStatus() {
+  const stEl = document.getElementById('setBackupStatus');
+  const listEl = document.getElementById('setBackupList');
+  if (!stEl || !listEl) return;
+  try {
+    const res = await apiFetch('/api/v1/admin/backup/status');
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '读取失败');
+    const s = d.data || {};
+    const last = s.last_backup && s.last_backup.ts ? `上次备份：${s.last_backup.ts}` : '尚未备份';
+    stEl.textContent = `${last} · 保留 ${(s.keep_days || []).join('/')} 天 · 共 ${_fmtBytes(s.total_size)} · 目录 ${s.dir || ''}`;
+    const files = s.backup_files || [];
+    listEl.innerHTML = files.length
+      ? '<table class="data-table" style="font-size:12px;"><thead><tr><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr></thead><tbody>'
+        + files.slice().reverse().map(f => `<tr>
+            <td style="font-family:monospace;font-size:11px;">${escapeHtml(f.name)}</td>
+            <td>${_fmtBytes(f.size)}</td>
+            <td>${escapeHtml((f.mtime || '').replace('T', ' '))}</td>
+            <td><button class="btn btn-xs btn-outline" onclick="restoreBackup('${escapeHtml(f.name)}')">恢复</button></td>
+          </tr>`).join('')
+        + '</tbody></table>'
+      : '<span style="color:var(--text-muted);">暂无备份文件</span>';
+  } catch (e) {
+    stEl.textContent = '读取备份状态失败：' + e.message;
+  }
+}
+
+async function runBackupNow() {
+  try {
+    const res = await apiFetch('/api/v1/admin/backup/run', { method: 'POST' });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '备份失败');
+    toast('备份完成', 'success');
+    loadBackupStatus();
+  } catch (e) { toast('备份失败：' + e.message, 'error'); }
+}
+
+async function restoreBackup(name) {
+  if (!(await confirmAction('恢复备份', `确定用「${name}」覆盖当前数据？此操作会替换现有数据库/配置，建议先「立即备份」。`, true, '恢复'))) return;
+  try {
+    const res = await apiFetch('/api/v1/admin/backup/restore', {
+      method: 'POST', body: JSON.stringify({ name })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '恢复失败');
+    toast('恢复完成，建议重启软件使数据完全生效', 'success');
+    loadBackupStatus();
+  } catch (e) { toast('恢复失败：' + e.message, 'error'); }
 }
 
 // 把当前 APP_SETTINGS.shortcuts 渲染到设置页各行
@@ -191,4 +251,4 @@ function _renderShortcutRow(action) {
   if (cell) cell.textContent = fmtShortcut((APP_SETTINGS.shortcuts || {})[action]);
 }
 
-Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints });
+Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints, loadBackupStatus, runBackupNow, restoreBackup });

@@ -1097,6 +1097,16 @@
         </div>
       </div>
 
+      <div class="settings-section" style="margin-top:18px;" data-admin-only>
+        <div class="settings-section-title">💾 数据备份与恢复</div>
+        <div id="setBackupStatus" style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">加载中…</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" type="button" onclick="runBackupNow()">立即备份</button>
+          <button class="btn btn-outline btn-sm" type="button" onclick="loadBackupStatus()">刷新状态</button>
+        </div>
+        <div id="setBackupList" style="margin-top:10px;font-size:12px;max-height:160px;overflow-y:auto;"></div>
+      </div>
+
       <div class="settings-section" style="margin-top:18px;">
         <div class="settings-section-title">📋 版本信息 <span id="setVersionLabel" style="font-weight:normal;color:var(--text-muted);"></span></div>
         <div id="setChangelog" style="font-size:12px;line-height:1.8;color:var(--text);max-height:180px;overflow-y:auto;padding:8px 10px;background:var(--bg-alt);border-radius:6px;margin-top:6px;">加载中…</div>
