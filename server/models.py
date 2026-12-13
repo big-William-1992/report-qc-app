@@ -14,7 +14,7 @@ server/models.py — SQLAlchemy ORM 模型（多用户 / 科室自托管）
 import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Text, DateTime, ForeignKey, Index, UniqueConstraint,
+    Column, Integer, String, Text, DateTime, ForeignKey, Index, UniqueConstraint, Boolean,
 )
 from sqlalchemy.orm import relationship
 from server.db import Base
@@ -36,6 +36,7 @@ class User(Base):
     salt = Column(String(64), nullable=False)
     role = Column(String(20), default="doctor", comment="admin | doctor")
     dept_id = Column(Integer, ForeignKey("departments.id"), nullable=True, comment="所属科室")
+    disabled = Column(Boolean, default=False, comment="停用账号（离职/冻结），停用后禁止登录")
     created_at = Column(DateTime, default=datetime.datetime.now)
     department = relationship("Department")
 

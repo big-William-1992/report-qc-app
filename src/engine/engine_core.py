@@ -130,6 +130,28 @@ class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
         _finds = _dedup_findings(_finds)
         return _finds
 
+    def run_with_feedback(self, text: str, meta: dict) -> List[Finding]:
+        """run() 的包装：额外把 R19 形近/读音告警沉淀到待审核队列
+        （data/feedback/pending.json），供「反馈审核」页人工确认后驱动词表闭环。
+
+        2026-12-13：该逻辑原只存在于已废弃的单文件 src/engine.py，包结构拆分后
+        丢失，导致 pending.json 永不自然增长、审核页形同空壳。迁入包内并为
+        server 两条质控通路（main._run_qc / deps._run_qc）共同调用。
+        仅收集 R19：R8 是用户已确认的确定性错字，无需再审；其余规则产出为
+        事实性矛盾，不属于「词表可学习」范畴。收集失败绝不影响质控主流程。"""
+        findings = self.run(text, meta or {})
+        try:
+            from feedback_collector import collect as _fb_collect
+            _fb_collect(findings, text, context={
+                "modality": (meta or {}).get("modality", ""),
+                "applied_site": (meta or {}).get("applied_site", ""),
+                "gender": (meta or {}).get("gender", ""),
+                "user_id": (meta or {}).get("user_id", ""),
+            })
+        except Exception:
+            pass
+        return findings
+
     def auto_fix(self, text: str, findings: List[Finding]):
         """自动修正：确定性错别字（R8 词典 / R19 读音推导）可安全替换；
         矛盾/规范/缺失类错误无法判定正确值，不改文本（返回建议修正文本供人工参考）。

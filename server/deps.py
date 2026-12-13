@@ -115,7 +115,9 @@ def _run_qc(report: str, meta: dict, auto_fix: bool) -> dict:
         except Exception:
             # LLM 引擎加载失败，降级到规则引擎
             eng = engine.RuleEngine()
-    findings = eng.run(report, meta)
+    # 规则引擎走 run_with_feedback（R19 沉淀进反馈队列）；LLM 引擎无该包装则退回 run()
+    findings = (eng.run_with_feedback(report, meta)
+                if hasattr(eng, "run_with_feedback") else eng.run(report, meta))
     score = engine.score_summary(engine.score(findings))
     data = {
         "findings": [f.__dict__ for f in findings],

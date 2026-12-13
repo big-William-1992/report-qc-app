@@ -157,7 +157,7 @@
         <span class="nav-cell-ico">📋</span>
         <span class="nav-cell-label">审计日志</span>
       </div>
-      <div class="nav-cell" data-page="feedback" onclick="switchPage('feedback',this)">
+      <div class="nav-cell" data-admin-only data-page="feedback" onclick="switchPage('feedback',this)" style="display:none">
         <span class="nav-cell-ico">🧩</span>
         <span class="nav-cell-label">反馈审核</span>
         <span class="nav-badge" id="navFeedbackBadge" style="display:none">0</span>
@@ -681,7 +681,7 @@
         <div class="card-body table-scroll" style="padding:0;">
           <table class="data-table">
             <thead>
-              <tr><th>工号</th><th>姓名</th><th>角色</th><th>科室</th><th>操作</th></tr>
+              <tr><th>工号</th><th>姓名</th><th>状态</th><th>角色</th><th>科室</th><th>操作</th></tr>
             </thead>
             <tbody id="usersBody">
               <tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:32px;">加载中...</td></tr>

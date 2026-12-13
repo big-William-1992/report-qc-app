@@ -167,6 +167,8 @@ def verify_account(emp_id: str, password: str) -> bool:
         u = s.query(User).filter(User.emp_id == emp_id).first()
         if not u:
             return False
+        if getattr(u, "disabled", False):
+            return False   # 停用账号一律拒绝登录（2026-12-13）
         ok = _verify_password(password or "", u.salt, u.pwd_hash)
         # 旧哈希（100k，无前缀）登录成功 → 自动升级为 600k 版本
         if ok and "$" not in u.pwd_hash:
@@ -219,6 +221,30 @@ def set_role(emp_id: str, role: str) -> bool:
         if not u:
             return False
         u.role = (role or "doctor").strip()
+        s.commit()
+    return True
+
+
+def is_disabled(emp_id: str) -> bool:
+    """账号是否已停用（不存在视为未停用，交由 verify_account 单独判定存在性）。"""
+    emp_id = (emp_id or "").strip()
+    if not emp_id:
+        return False
+    init_db()
+    with SessionLocal() as s:
+        u = s.query(User).filter(User.emp_id == emp_id).first()
+        return bool(getattr(u, "disabled", False)) if u else False
+
+
+def set_disabled(emp_id: str, disabled: bool) -> bool:
+    """停用/启用账号（2026-12-13）。返回 False 表示账号不存在。"""
+    emp_id = (emp_id or "").strip()
+    init_db()
+    with SessionLocal() as s:
+        u = s.query(User).filter(User.emp_id == emp_id).first()
+        if not u:
+            return False
+        u.disabled = bool(disabled)
         s.commit()
     return True
 
@@ -284,6 +310,7 @@ def list_accounts_full() -> list:
                 "emp_id": u.emp_id,
                 "name": u.name or "",
                 "role": u.role,
+                "disabled": bool(getattr(u, "disabled", False)),
                 "dept_id": u.dept_id,
                 "dept_name": dept.name if dept else "",
                 "created_at": u.created_at.isoformat() if u.created_at else "",

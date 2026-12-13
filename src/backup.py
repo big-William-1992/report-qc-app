@@ -116,7 +116,27 @@ def _config_files() -> list[tuple[str, str]]:
         fp = os.path.join(_paths.assets_dir(), fname)
         if os.path.isfile(fp):
             files.append((fname, fp))
+
+    # 用户反馈闭环积累的词表（2026-12-13 补充）：user_whitelist.json 是医生长期审核
+    # 误报后沉淀的资产，重装/换机丢失后不可恢复，必须纳入备份。源码态在 assets/lexicons，
+    # 冻结态在用户数据目录 lexicons/（与 paths.user_lexicon_path 同口径）。
+    from paths import user_lexicon_path
+    ulp = user_lexicon_path()
+    if os.path.isfile(ulp):
+        files.append(("user_whitelist.json", ulp))
+
+    # 反馈闭环数据（pending/reviewed/whitelist_delta）：审核记录与待确认队列，
+    # 同样属不可再生资产。拷贝整个目录到备份区（见 run_backup 的目录分支）。
     return files
+
+
+def _feedback_dir() -> Optional[str]:
+    """反馈闭环数据目录（与 paths.feedback_data_dir 同口径）；不可用时返回 None。"""
+    try:
+        import paths
+        return paths.feedback_data_dir()
+    except Exception:
+        return None
 
 
 def _sqlite_backup(src_path: str, dest_path: str) -> None:
@@ -205,6 +225,22 @@ def run_backup() -> dict[str, Any]:
         except Exception as e:
             result["files"].append({"label": label, "dest": dest, "ok": False})
             result["errors"].append(f"配置备份失败: {label}: {e}")
+
+    # 反馈闭环 JSON（pending/reviewed/whitelist_delta）打包成单文件（2026-12-13）
+    fb_dir = _feedback_dir()
+    if fb_dir and os.path.isdir(fb_dir):
+        dest = os.path.join(backup_dir(), f"feedback_json.{ts}")
+        try:
+            import tarfile
+            with tarfile.open(dest, "w:gz") as _tf:
+                for _n in ("pending.json", "reviewed.json", "whitelist_delta.json"):
+                    _fp = os.path.join(fb_dir, _n)
+                    if os.path.isfile(_fp):
+                        _tf.add(_fp, arcname=_n)
+            result["files"].append({"label": "feedback_json", "dest": dest, "ok": True})
+        except Exception as e:
+            result["files"].append({"label": "feedback_json", "dest": dest, "ok": False})
+            result["errors"].append(f"反馈数据备份失败: {e}")
 
     # 清理过期备份
     pruned = prune_backups()
@@ -357,6 +393,11 @@ def _restore_target(backup_name: str):
         return ("file", os.path.join(_paths.assets_dir(), "license.dat"))
     if backup_name.startswith(("rules_config.json", "ris_config.json")):
         return ("file", os.path.join(_paths.assets_dir(), backup_name))
+    if backup_name.startswith("user_whitelist.json"):
+        # 反馈闭环词表：恢复到其当前真实位置（源码 assets/lexicons；冻结用户目录）
+        return ("file", _paths.user_lexicon_path())
+    if backup_name.startswith("feedback_json"):
+        return ("feedback_tar", _feedback_dir())
 
     return (None, None)
 
@@ -377,6 +418,14 @@ def restore_backup(backup_name: str) -> dict[str, Any]:
         if kind == "db":
             # 用 SQLite 在线备份 API 写回：直接 copy2 覆盖运行中的库会与 WAL 冲突
             _sqlite_backup(src, dest)
+        elif kind == "feedback_tar":
+            # 解包 feedback_json.*.tar.gz 回反馈目录（仅还原白名单内三个 JSON，防路径穿越）
+            import tarfile
+            os.makedirs(dest, exist_ok=True)
+            with tarfile.open(src, "r:gz") as _tf:
+                for _m in _tf.getmembers():
+                    if _m.name in ("pending.json", "reviewed.json", "whitelist_delta.json"):
+                        _tf.extract(_m, dest)
         else:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(src, dest)

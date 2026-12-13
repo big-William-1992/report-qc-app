@@ -98,6 +98,7 @@ def init_db() -> None:
     _restrict_db_permissions(getattr(engine.url, "database", None))
     _migrate_queue_hash(engine)
     _migrate_settings_uk(engine)
+    _migrate_users_disabled(engine)
 
 
 def _restrict_db_permissions(db_path) -> None:
@@ -149,6 +150,21 @@ def _migrate_settings_uk(eng) -> None:
         except ImportError:
             from log_utils import log_quiet
         log_quiet(__name__)
+
+
+def _migrate_users_disabled(eng) -> None:
+    """幂等迁移（2026-12-13）：旧 users 表补 disabled 列（账号停用）。
+
+    create_all 不会给已存在表加列，需手工 ALTER；SQLite 的 ADD COLUMN 无 IF NOT EXISTS，
+    先用 PRAGMA 探测列是否存在。默认 0（启用），保证存量账号不受影响。"""
+    try:
+        with eng.connect() as c:
+            cols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+            if cols and "disabled" not in cols:
+                c.execute("ALTER TABLE users ADD COLUMN disabled BOOLEAN DEFAULT 0")
+                c.execute("COMMIT")
+    except Exception:
+        return  # 表不存在等：由 create_all 兜底
 
 
 def _migrate_queue_hash(eng) -> None:

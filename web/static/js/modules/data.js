@@ -411,10 +411,10 @@ function renderRecentTable(items) {
   }
   tbody.innerHTML = items.slice(0,8).map(r => `
     <tr>
-      <td style="font-size:12px;color:var(--text-muted);">${(r.ts||'--').slice(5,16)}</td>
-      <td>${r.patient||'--'}</td>
-      <td><span class="tag info">${r.modality||'--'}</span></td>
-      <td>${r.applied_site||'--'}</td>
+      <td style="font-size:12px;color:var(--text-muted);">${escapeHtml((r.ts||'--').slice(5,16))}</td>
+      <td>${escapeHtml(r.patient||'--')}</td>
+      <td><span class="tag info">${escapeHtml(r.modality||'--')}</span></td>
+      <td>${escapeHtml(r.applied_site||'--')}</td>
       <td>
         <span class="tag ${(r.scores?.accuracy||0)>=90?'success':'warning'}">
           ${(r.scores?.accuracy||0).toFixed(0)}

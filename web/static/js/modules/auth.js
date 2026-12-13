@@ -51,7 +51,7 @@ async function gateCreate() {
   const pwd   = document.getElementById('gaPwd').value;
   const pwd2  = document.getElementById('gaPwd2').value;
   if (!empId) return setGateErr('gaErr', '请输入工号');
-  if (pwd.length < 6) return setGateErr('gaErr', '密码至少 6 位');
+  if (pwd.length < 8) return setGateErr('gaErr', '密码至少 8 位，且需含字母和数字');
   if (pwd !== pwd2) return setGateErr('gaErr', '两次密码不一致');
   try {
     // 登录页自助注册走 /accounts/register（始终 doctor、注册后回登录页）；
@@ -118,7 +118,7 @@ async function gateChangePwd() {
   const newPwd = document.getElementById('gpNew').value;
   const newPwd2 = document.getElementById('gpNew2').value;
   if (!empId || !oldPwd) return setGateErr('gpErr', '请输入工号和旧密码');
-  if (newPwd.length < 6) return setGateErr('gpErr', '新密码至少 6 位');
+  if (newPwd.length < 8) return setGateErr('gpErr', '新密码至少 8 位，且需含字母和数字');
   if (newPwd !== newPwd2) return setGateErr('gpErr', '两次新密码不一致');
   try {
     const res = await apiFetch('/api/v1/accounts/change-password', {

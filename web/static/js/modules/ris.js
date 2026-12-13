@@ -91,7 +91,7 @@ async function fetchRisReports() {
         <td style="text-align:center;"><input type="checkbox" class="ris-check" value="${i}"></td>
         <td>${escapeHtml(r.patient||'--')}</td>
         <td style="font-size:12px;">${escapeHtml(r.gender||'--')}/${escapeHtml(r.age||'--')}</td>
-        <td><span class="tag info">${r.modality||'--'}</span></td>
+        <td><span class="tag info">${escapeHtml(r.modality||'--')}</span></td>
         <td>${escapeHtml(r.applied_site||'--')}</td>
         <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;" title="${escapeHtml(r.report_text||'')}">${escapeHtml((r.report_text||'').slice(0,80))}</td>
       </tr>

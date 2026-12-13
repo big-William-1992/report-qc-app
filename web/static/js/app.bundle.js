@@ -284,11 +284,19 @@ async function loadUsers() {
           `<option value="${dp.id}" ${u.dept_id === dp.id ? 'selected' : ''}>${escapeHtml(dp.name)}</option>`))
         .join('');
       return `
+      const isSelf = u.emp_id === AUTH.empId;
+      const statusTag = u.disabled
+        ? '<span class="tag warning">已停用</span>'
+        : '<span class="tag success">正常</span>';
+      const disabledBtn = isSelf ? '' :
+        `<button class="btn ${u.disabled ? 'btn-primary' : 'btn-outline'} btn-sm" onclick="toggleUserDisabled('${escapeHtml(u.emp_id)}', ${u.disabled ? 'false' : 'true'})">${u.disabled ? '启用' : '停用'}</button>`;
+      return `
       <tr>
         <td>${escapeHtml(u.emp_id)}</td>
         <td>${escapeHtml(u.name || '--')}</td>
+        <td>${statusTag}</td>
         <td>
-          <select onchange="changeUserRole('${escapeHtml(u.emp_id)}', this.value)" ${u.emp_id === AUTH.empId ? 'disabled' : ''}>
+          <select onchange="changeUserRole('${escapeHtml(u.emp_id)}', this.value)" ${isSelf ? 'disabled' : ''}>
             <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>管理员</option>
             <option value="doctor" ${u.role === 'doctor' ? 'selected' : ''}>医生</option>
           </select>
@@ -300,6 +308,7 @@ async function loadUsers() {
         </td>
         <td style="white-space:nowrap;">
           <button class="btn btn-outline btn-sm" onclick="resetUserPwd('${escapeHtml(u.emp_id)}')">🔑 重置密码</button>
+          ${disabledBtn}
         </td>
       </tr>`;
     }).join('');
@@ -317,6 +326,18 @@ async function changeUserRole(empId, role) {
   if (d.ok) loadUsers();
 }
 
+async function toggleUserDisabled(empId, disabled) {
+  const act = disabled ? '停用' : '启用';
+  if (!(await confirmAction(act + '账号', `确认${act} ${empId} 的账号？${disabled ? '停用后该账号将无法登录。' : ''}`,
+                            disabled, act))) return;
+  const res = await apiFetch('/api/v1/accounts/' + encodeURIComponent(empId) + '/disabled', {
+    method: 'POST', body: JSON.stringify({ disabled })
+  });
+  const d = await res.json();
+  toast(d.ok ? (act + '成功') : ('失败：' + (d.message || '')), d.ok ? 'success' : 'error');
+  if (d.ok) loadUsers();
+}
+
 async function changeUserDept(empId, deptId) {
   const res = await apiFetch('/api/v1/accounts/' + encodeURIComponent(empId) + '/dept', {
     method: 'POST', body: JSON.stringify({ dept_id: deptId })
@@ -327,8 +348,8 @@ async function changeUserDept(empId, deptId) {
 }
 
 async function resetUserPwd(empId) {
-  const pw = prompt('输入新密码（至少 6 位）：');
-  if (!pw || pw.length < 6) { toast('密码至少 6 位', 'error'); return; }
+  const pw = prompt('输入新密码（至少 8 位，且需含字母和数字）：');
+  if (!pw || pw.length < 8) { toast('密码至少 8 位，且需含字母和数字', 'error'); return; }
   const res = await apiFetch('/api/v1/accounts/' + encodeURIComponent(empId) + '/password', {
     method: 'POST', body: JSON.stringify({ password: pw })
   });
@@ -405,7 +426,7 @@ function gotoPage(pageName) {
 }
 
 
-Object.assign(window, { switchPage, closeSidebar, toggleSidebar, loadUsers, changeUserRole, changeUserDept, resetUserPwd, addDepartment, loadAudit, gotoPage });
+Object.assign(window, { switchPage, closeSidebar, toggleSidebar, loadUsers, changeUserRole, changeUserDept, toggleUserDisabled, resetUserPwd, addDepartment, loadAudit, gotoPage });
 
 // ====== module: qc.js ======
 
@@ -1862,10 +1883,10 @@ function renderRecentTable(items) {
   }
   tbody.innerHTML = items.slice(0,8).map(r => `
     <tr>
-      <td style="font-size:12px;color:var(--text-muted);">${(r.ts||'--').slice(5,16)}</td>
-      <td>${r.patient||'--'}</td>
-      <td><span class="tag info">${r.modality||'--'}</span></td>
-      <td>${r.applied_site||'--'}</td>
+      <td style="font-size:12px;color:var(--text-muted);">${escapeHtml((r.ts||'--').slice(5,16))}</td>
+      <td>${escapeHtml(r.patient||'--')}</td>
+      <td><span class="tag info">${escapeHtml(r.modality||'--')}</span></td>
+      <td>${escapeHtml(r.applied_site||'--')}</td>
       <td>
         <span class="tag ${(r.scores?.accuracy||0)>=90?'success':'warning'}">
           ${(r.scores?.accuracy||0).toFixed(0)}
@@ -2981,7 +3002,7 @@ async function fetchRisReports() {
         <td style="text-align:center;"><input type="checkbox" class="ris-check" value="${i}"></td>
         <td>${escapeHtml(r.patient||'--')}</td>
         <td style="font-size:12px;">${escapeHtml(r.gender||'--')}/${escapeHtml(r.age||'--')}</td>
-        <td><span class="tag info">${r.modality||'--'}</span></td>
+        <td><span class="tag info">${escapeHtml(r.modality||'--')}</span></td>
         <td>${escapeHtml(r.applied_site||'--')}</td>
         <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;" title="${escapeHtml(r.report_text||'')}">${escapeHtml((r.report_text||'').slice(0,80))}</td>
       </tr>
@@ -3226,7 +3247,7 @@ async function gateCreate() {
   const pwd   = document.getElementById('gaPwd').value;
   const pwd2  = document.getElementById('gaPwd2').value;
   if (!empId) return setGateErr('gaErr', '请输入工号');
-  if (pwd.length < 6) return setGateErr('gaErr', '密码至少 6 位');
+  if (pwd.length < 8) return setGateErr('gaErr', '密码至少 8 位，且需含字母和数字');
   if (pwd !== pwd2) return setGateErr('gaErr', '两次密码不一致');
   try {
     // 登录页自助注册走 /accounts/register（始终 doctor、注册后回登录页）；
@@ -3293,7 +3314,7 @@ async function gateChangePwd() {
   const newPwd = document.getElementById('gpNew').value;
   const newPwd2 = document.getElementById('gpNew2').value;
   if (!empId || !oldPwd) return setGateErr('gpErr', '请输入工号和旧密码');
-  if (newPwd.length < 6) return setGateErr('gpErr', '新密码至少 6 位');
+  if (newPwd.length < 8) return setGateErr('gpErr', '新密码至少 8 位，且需含字母和数字');
   if (newPwd !== newPwd2) return setGateErr('gpErr', '两次新密码不一致');
   try {
     const res = await apiFetch('/api/v1/accounts/change-password', {

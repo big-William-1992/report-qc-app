@@ -262,7 +262,9 @@ def _reload_engine_rules():
 
 def _run_qc(report: str, meta: dict, auto_fix: bool) -> dict:
     eng = _get_engine()
-    findings = eng.run(report, meta)
+    # 走 run_with_feedback：R19 告警沉淀进待审核队列（反馈闭环，2026-12-13）
+    findings = eng.run_with_feedback(report, meta) if hasattr(eng, "run_with_feedback") \
+        else eng.run(report, meta)
     score = engine.score_summary(engine.score(findings))
     data = {
         "findings": [f.__dict__ for f in findings],
@@ -444,8 +446,9 @@ def feedback_pending(limit: int = 0, emp: str = Depends(require_emp_local)):
 
 
 @app.post("/api/v1/feedback/review")
-def feedback_review(req: Dict[str, Any], emp: str = Depends(require_emp_local)):
-    """审核单条 badcase（y=真错字/n=误报/s=跳过），实时回写白名单/学习错别字（2026-12-13 恢复）。"""
+def feedback_review(req: Dict[str, Any], admin: str = Depends(require_admin)):
+    """审核单条 badcase（y=真错字/n=误报/s=跳过），实时回写白名单/学习错别字（2026-12-13 恢复）。
+    审核会改动全院共享词表，属质控员/管理员职责（2026-12-13 收紧：原 require_emp_local 任意医生可改全局规则）。"""
     from feedback_collector import review_one
     item_id = (req or {}).get("item_id", "")
     verdict = (req or {}).get("verdict", "")
@@ -455,16 +458,20 @@ def feedback_review(req: Dict[str, Any], emp: str = Depends(require_emp_local)):
     ok = review_one(item_id, verdict, note)
     if not ok:
         return _envelope(False, "ERR", {}, "记录不存在或已审核")
-    log_audit(emp, "feedback_reviewed",
+    log_audit(admin, "feedback_reviewed",
               {"item_id": item_id, "verdict": verdict}, "")
     return _envelope(True, "已审核", {"item_id": item_id, "verdict": verdict})
 
 
 @app.post("/api/v1/feedback/apply")
-def feedback_apply(dry_run: bool = True, emp: str = Depends(require_emp_local)):
-    """把已确认误报词（verdict=n）写入白名单（2026-12-13 恢复）。dry_run=True 仅预览。"""
+def feedback_apply(dry_run: bool = True, admin: str = Depends(require_admin)):
+    """把已确认误报词（verdict=n）写入全院共享白名单（2026-12-13 恢复）。dry_run=True 仅预览。
+    写白名单影响所有医生的质控结果，限管理员（与 learn-typo 的 require_admin 口径一致）。"""
     from feedback_collector import apply_delta
     added, removed = apply_delta(dry_run=dry_run)
+    if not dry_run:
+        log_audit(admin, "feedback_applied",
+                  {"added": len(added), "removed": len(removed)}, "")
     return _envelope(True, "OK", {"added": added, "removed": removed})
 
 
@@ -1083,8 +1090,8 @@ def account_change_password(req: ChangePwdReq, request: Request):
         _record_login_failure(emp_id)
         log_audit(emp_id, "password_change_failed", {}, _client_ip)
         return _envelope(False, "ERR", {}, "工号或旧密码错误")
-    if len(req.new_password or "") < 6:
-        return _envelope(False, "ERR", {}, "新密码至少 6 位")
+    if len(req.new_password or "") < 8:
+        return _envelope(False, "ERR", {}, "新密码至少 8 位，且需含字母和数字")
     ok, msg = accounts.reset_password(emp_id, req.new_password)
     if not ok:
         return _envelope(False, "ERR", {}, msg)
@@ -1107,6 +1114,10 @@ def account_login(req: LoginReq, request: Request, response: Response):
     if _login_locked(emp_id):
         log_audit(emp_id, "login_locked", {}, _client_ip)
         return _envelope(False, "ERR", {}, "登录失败次数过多，请稍后再试")
+    # 停用账号：先明确提示，不按"密码错误"处理（避免计入失败次数/释放误导信号）
+    if accounts.is_disabled(emp_id):
+        log_audit(emp_id, "login_disabled", {}, _client_ip)
+        return _envelope(False, "ERR", {}, "账号已被停用，请联系管理员")
     if not accounts.verify_account(emp_id, req.password):
         _record_login_failure(emp_id)
         rec = _deps_auth._LOGIN_FAIL.get(emp_id, [0, 0, None])
@@ -1159,14 +1170,30 @@ def account_set_role(request: Request, emp_id: str, req: RoleReq,
     return _envelope(True, "OK", {}, "角色已更新")
 
 
+@app.post("/api/v1/accounts/{emp_id}/disabled")
+def account_set_disabled(request: Request, emp_id: str, req: Dict[str, Any],
+                         admin: str = Depends(require_admin)):
+    """停用/启用账号（2026-12-13）。req {"disabled": true|false}。管理员不能停用自己。"""
+    _ip = request.client.host if request.client else ""
+    if emp_id == admin:
+        return _envelope(False, "ERR", {}, "不能停用当前登录的管理员账号")
+    disabled = bool((req or {}).get("disabled"))
+    if not accounts.set_disabled(emp_id, disabled):
+        return _envelope(False, "ERR", {}, "账号不存在")
+    log_audit(admin, "account_disabled" if disabled else "account_enabled",
+              {"target": emp_id}, _ip)
+    return _envelope(True, "OK", {"disabled": disabled},
+                     "账号已停用" if disabled else "账号已启用")
+
+
 
 
 @app.post("/api/v1/accounts/{emp_id}/password")
 def account_reset_password(request: Request, emp_id: str, req: PwdReq,
                            admin: str = Depends(require_admin)):
     _ip = request.client.host if request.client else ""
-    if len(req.password or "") < 6:
-        return _envelope(False, "ERR", {}, "密码至少 6 位")
+    if len(req.password or "") < 8:
+        return _envelope(False, "ERR", {}, "密码至少 8 位，且需含字母和数字")
     if not accounts.reset_password(emp_id, req.password):
         return _envelope(False, "ERR", {}, "账号不存在")
     log_audit(admin, "password_reset", {"target": emp_id}, _ip)
