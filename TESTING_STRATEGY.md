@@ -145,14 +145,24 @@ class TestAuthGuard:
 **目录**：
 ```
 tests/e2e/
-├── test_app.py                    # 应用级 E2E
-└── ...
+├── auth-helper.cjs                # 授权前置（免责→建号→登录，Cookie 落进浏览器 context）
+├── start-server.cjs               # 跨平台清数据目录 + 拉起 uvicorn（webServer 用）
+├── qc.spec.js                     # 报告质控：输入错别字报告 → 运行 → 产出发现
+└── samples.spec.js                # 样本库渲染 + 设置页管理员区（保留期清理/自动锁定）
 ```
+
+**鉴权口径**：2026-10 起会话令牌是 httpOnly Cookie，JS 读不到。E2E 用
+`page.request` 登录，让 `Set-Cookie` 真实落进浏览器 context——测的是生产路径，
+不再靠 `X-Emp-Id` 本机兜底「碰巧通过」。
 
 **运行**：
 ```bash
-npx playwright test
+npx playwright install chromium    # 首次需要下浏览器
+QC_PY=python3 npx playwright test  # QC_PY 缺省用 PATH 里的 python3
 ```
+
+**CI**：`build-windows.yml` 的 `e2e` job（ubuntu-latest，真浏览器 + 真后端），
+`build` 依赖 `unit-tests + e2e`，E2E 失败即不出包。
 
 ---
 
@@ -164,11 +174,16 @@ npx playwright test
 GitHub Actions (build-windows.yml)
   │
   ├── unit-tests (ubuntu-latest)
-  │   ├── pytest 全量（399 测试）
+  │   ├── pytest 全量
   │   └── 阻断条件：任何测试失败
   │
+  ├── e2e (ubuntu-latest)              ← 2026-12 新增
+  │   ├── Playwright + chromium + 真起 uvicorn
+  │   ├── Cookie 登录（与生产同路径）
+  │   └── 阻断条件：任何 E2E 失败
+  │
   ├── build (windows-latest)
-  │   ├── needs: unit-tests
+  │   ├── needs: unit-tests, e2e
   │   ├── PyInstaller 打包
   │   └── 阻断条件：打包失败
   │
@@ -182,6 +197,7 @@ GitHub Actions (build-windows.yml)
 | 检查 | 工具 | 阻断条件 |
 |------|------|---------|
 | 单元测试 | pytest | 任何测试失败 |
+| 前端 E2E | Playwright | 任何 E2E 失败（浏览器级：闸门/质控/样本库/设置页）|
 | 代码检查 | ruff | 致命规则（E9/F63/F7/F821/F822/F811/F401/F702/B018） |
 | 依赖安全 | pip-audit | 已知 CVE 漏洞 |
 | 构建 | PyInstaller | 打包失败 |
