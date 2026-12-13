@@ -464,6 +464,41 @@ jobs:
           path: .
         continue-on-error: true
 
+      # ---- 更新包签名（2026-12 新增）：客户端已改为 fail-closed，
+      #      缺 .sha256/.sig 即拒绝安装。此前发布流水线从不产出旁挂文件，
+      #      等于把生产自动更新堵死。这里检出仓库（path: repo，避免 clean
+      #      抹掉已下载的 zip）并用 secret UPDATE_SIGNING_KEY 签名。----
+      - name: Checkout (signing tool)
+        uses: actions/checkout@v5
+        with:
+          path: repo
+
+      - name: Build & sign update archives (sha256 + Ed25519 .sig)
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet cryptography
+          # macOS/Linux 源码归档：与 Windows 便携 zip 同挂 tag latest，
+          # 供 auto_updater 的 TARBALL_URL 下载（动态 tarball 接口无法带签名，
+          # 客户端 fail-closed 后必须改成可签名的 release 资产）。
+          # adapters/、saves/（约 339MB 训练产物）由 .gitattributes export-ignore 排除，
+          # 归档约 13MB；安装器 EXCLUDE 同步排除，避免更新时删掉用户本地 LoRA。
+          git -C repo archive --format=tar.gz --prefix=report-qc-app/ -o latest.tar.gz HEAD
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update_signing_key.pem"
+            python3 repo/tools/sign_update.py --key "$RUNNER_TEMP/update_signing_key.pem" \
+              report-qc-portable.zip latest.tar.gz
+            rm -f "$RUNNER_TEMP/update_signing_key.pem"
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
+          else
+            echo "::warning::仓库未配置 UPDATE_SIGNING_KEY secret，本次更新包未签名；客户端将拒绝自动安装（仅可手动更新）。"
+            echo "SIGNED=no" >> "$GITHUB_ENV"
+            # 至少给出可人工核对的 sha256（缺 .sig 时客户端仍拒绝自动安装）
+            shasum -a 256 report-qc-portable.zip > report-qc-portable.zip.sha256
+            shasum -a 256 latest.tar.gz > latest.tar.gz.sha256
+          fi
+
       # ---- 自动发布 latest Release（固定链接，公开仓库任何人可下载，永久不过期）----
       - name: Delete old latest release
         shell: bash
@@ -471,13 +506,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete latest --yes --repo ${{ github.repository }} || true
-          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" :refs/tags/latest || true
+          git -C repo push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" :refs/tags/latest || true
 
       - name: Prepare release files
         shell: bash
         run: |
           FILES="report-qc-portable.zip"
           shopt -s nullglob
+          # 更新包旁挂校验文件（.sha256/.sig），客户端自动更新必需
+          for f in report-qc-portable.zip.sha256 report-qc-portable.zip.sig \
+                   latest.tar.gz latest.tar.gz.sha256 latest.tar.gz.sig; do
+            if [ -f "$f" ]; then FILES="$FILES,$f"; fi
+          done
           for f in installer/*.exe; do FILES="$FILES,$f"; done
           echo "RELEASE_FILES=$FILES" >> "$GITHUB_ENV"
 
@@ -492,6 +532,12 @@ jobs:
             else
               echo "- 安装版：本次构建未生成安装包（Inno Setup 环境异常），仅提供绿色版"
             fi
+            if [ "$SIGNED" = "yes" ]; then
+              echo "- 更新包已签名（.sha256 + .sig），软件内「检查更新」可自动安装"
+            else
+              echo "- ⚠️ 本次更新包未签名：软件内自动更新会被安全策略拒绝，请手动下载覆盖安装"
+            fi
+            echo "- macOS / Linux 源码归档：latest.tar.gz（配合 .sha256/.sig 使用）"
             echo ""
             echo "## 安装包构建诊断"
             cat DIAG.md 2>/dev/null || echo "(无诊断信息)"

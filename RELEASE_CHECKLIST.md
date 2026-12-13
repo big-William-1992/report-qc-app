@@ -122,6 +122,8 @@ python -c "import sys; sys.path.insert(0,'src'); import ocr_provider; print(ocr_
 - [ ] doctor 角色 → 无法访问 admin 接口
 - [ ] 审计日志 → 敏感操作有记录
 - [ ] 数据导出 → 仅限 admin + 有审计记录
+- [ ] 更新包旁挂 `.sha256` + `.sig` → 客户端验签通过；删掉 `.sig` 后自动更新必须被拒绝
+      （签名由 CI 用 secret `UPDATE_SIGNING_KEY` 生成，本地可用 `tools/sign_update.py` 复核）
 
 ---
 

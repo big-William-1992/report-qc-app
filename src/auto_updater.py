@@ -38,8 +38,12 @@ APP_NAME = "星衍放射质控软件"
 
 IS_WINDOWS = sys.platform.startswith("win")
 
-# macOS：源码 tarball（任何 tag 都可用，无需额外 CI 产物）
-TARBALL_URL = "https://api.github.com/repos/big-William-1992/report-qc-app/tarball/latest"
+# macOS/Linux：Releases 里的源码归档（与 Windows 便携 zip 同挂在 tag `latest`，
+# 由发布流水线 git archive 产出并签名）。此前用 api.github.com 的动态 tarball
+# （.../tarball/latest）——动态接口无法附带 .sha256/.sig 旁挂文件，客户端改为
+# fail-closed 后该通道永远装不上，故改为可签名的 release 资产。
+TARBALL_URL = ("https://github.com/big-William-1992/report-qc-app/"
+               "releases/download/latest/latest.tar.gz")
 # Windows：Releases 里的便携 zip（解压即得 报告质控软件.exe + _internal/）
 PORTABLE_ZIP_URL = ("https://github.com/big-William-1992/report-qc-app/"
                     "releases/download/latest/report-qc-portable.zip")
@@ -49,10 +53,11 @@ RELEASE_PAGE = "https://github.com/big-William-1992/report-qc-app/releases/lates
 # 设置 QC_UPDATE_LOCAL_DIR 为本地目录（共享盘/U盘/FTP挂载点）后，
 # 程序跳过 GitHub 下载，直接从该目录读取更新包。
 # 期望目录结构：
-#   $QC_UPDATE_LOCAL_DIR/latest.tar.gz   (macOS)
+#   $QC_UPDATE_LOCAL_DIR/latest.tar.gz   (macOS / Linux)
 #   $QC_UPDATE_LOCAL_DIR/latest.zip       (Windows)
-#   $QC_UPDATE_LOCAL_DIR/latest.tar.gz.sha256 / .sig （可选，校验文件）
-#   $QC_UPDATE_LOCAL_DIR/latest.zip.sha256 / .sig    （可选）
+#   $QC_UPDATE_LOCAL_DIR/latest.tar.gz.sha256 / .sig （必需，缺失即拒绝安装）
+#   $QC_UPDATE_LOCAL_DIR/latest.zip.sha256 / .sig    （必需）
+# 旁挂文件可用 tools/sign_update.py 生成（与发布流水线同一套工具）。
 _UPDATE_LOCAL_DIR = os.environ.get("QC_UPDATE_LOCAL_DIR", "").strip()
 
 
@@ -90,8 +95,9 @@ _MAX_ARCHIVE_BYTES = 800 * 1024 * 1024
 # 最简单的绕过就是不提供签名文件；而发布流水线恰好从不产出它们，等于生产
 # 环境零校验。现在改为 fail-closed：缺失即拒绝安装。
 # 仅开发/内测机可显式设 QC_UPDATE_ALLOW_UNSIGNED=1 放行（默认禁止）。
-# 注意：macOS 走 GitHub 动态 tarball（.../tarball/latest）无法附带旁挂文件，
-# 因此该通道在默认策略下不可用于正式更新 —— 需改为发布签名的 release 归档。
+# 2026-12：发布流水线已补齐旁挂文件（tools/sign_update.py 产出 .sha256/.sig，
+# 私钥取自仓库 secret UPDATE_SIGNING_KEY），macOS/Linux 源码归档也改为挂在
+# tag `latest` 的 release 资产上，两条在线通道均可正常验签更新。
 _REQUIRE_SIGNED_UPDATE = os.environ.get(
     "QC_UPDATE_ALLOW_UNSIGNED", "0").lower() not in ("1", "true", "yes")
 
@@ -188,7 +194,9 @@ if os.path.isdir(ocr_src):
 OLD = os.path.join(APP_DIR, "update", "_old")
 shutil.rmtree(OLD, ignore_errors=True)
 os.makedirs(OLD, exist_ok=True)
-EXCLUDE = {".git", ".workbuddy", "keys", "update"}
+# update 防递归；adapters/saves 是训练产物（.gitattributes 已 export-ignore，
+# 更新包不携带）——不排除的话安装器会把用户本地 LoRA 检查点整个删掉
+EXCLUDE = {".git", ".workbuddy", "keys", "update", "adapters", "saves"}
 for name in os.listdir(APP_DIR):
     if name in EXCLUDE:
         continue
@@ -491,14 +499,23 @@ def check_for_update() -> dict:
             result["version"] = local_archive_version()
         return result
 
-    # 在线模式：查询 GitHub Releases
-    try:
-        req = urllib.request.Request(
-            "https://api.github.com/repos/big-William-1992/report-qc-app/releases/latest",
-            headers={"User-Agent": "xingyan-qc-update",
-                     "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            data = json.loads(r.read().decode("utf-8", "ignore"))
+    # 在线模式：查询 GitHub Releases。
+    # 两个平台的更新包都挂在 tag `latest` 上，因此按 tag 查询，
+    # 避免 `releases/latest` 被其它 Release（如 latest-desktop）抢走导致
+    # 显示的版本号与实际下载的更新包对不上；tag 不存在时退回 releases/latest。
+    for api_url in (
+        "https://api.github.com/repos/big-William-1992/report-qc-app"
+        "/releases/tags/latest",
+        "https://api.github.com/repos/big-William-1992/report-qc-app"
+        "/releases/latest",
+    ):
+        try:
+            req = urllib.request.Request(
+                api_url,
+                headers={"User-Agent": "xingyan-qc-update",
+                         "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                data = json.loads(r.read().decode("utf-8", "ignore"))
             tag = data.get("tag_name", "")
             published = data.get("published_at", "")
             if tag:
@@ -507,8 +524,9 @@ def check_for_update() -> dict:
                 result["version"] = tag
                 result["published_at"] = published
                 result["download_url"] = _download_url()
-    except Exception:
-        pass  # 网络不可用，静默降级
+                break
+        except Exception:
+            continue  # 网络不可用 / tag 不存在，静默降级到下一来源
     return result
 
 

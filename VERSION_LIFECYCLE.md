@@ -54,11 +54,13 @@ v4.x → v4.y（小版本）
    - 仅开发/内测机可设 `QC_UPDATE_ALLOW_UNSIGNED=1` 放行。
 5. 验证通过 → 安装并重启
 
-> ⚠️ 当前状态（2026-10）：
-> - 发布流水线尚未产出 `.sha256` / `.sig` 旁挂文件，因此**默认策略下在线更新会被拒绝**。
->   启用前必须先在 CI 中生成这两个文件（`.sha256` 为归档摘要，`.sig` 为摘要的 Ed25519 签名）。
-> - macOS 走 GitHub 动态 tarball（`.../tarball/latest`）无法附带旁挂文件，不能用于正式更新；
->   需改为发布签名的 release 归档。
+> ✅ 当前状态（2026-12）：
+> - 发布流水线已产出 `.sha256` / `.sig` 旁挂文件：`tools/sign_update.py` 对归档摘要做
+>   Ed25519 签名，私钥取自仓库 secret `UPDATE_SIGNING_KEY`（与内置公钥不匹配会直接失败，
+>   防止发包即废）。secret 缺失时流水线仍出包，但 Release 会标注「未签名」。
+> - macOS / Linux 源码归档改为 tag `latest` 上的 `latest.tar.gz` 资产
+>   （`git archive --prefix=report-qc-app/` 打包并一并签名）——动态 tarball 接口
+>   无法附带旁挂文件，原先在 fail-closed 策略下永远装不上。
 > - SPA 的「检查更新」目前只展示版本号，下载→验证→安装的闭环尚未接入前端。
 
 ## 6. 安全更新

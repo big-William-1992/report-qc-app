@@ -11,3 +11,9 @@
 # Windows 批处理必须 CRLF（LF 会导致 cmd 解析异常/标签跳转错乱）
 *.bat text eol=crlf
 *.safetensors filter=lfs diff=lfs merge=lfs -text
+# 训练产物不进归档导出（git archive / GitHub ZIP / 更新包）：
+# adapters/ + saves/ 合计约 339MB，且运行期只在用户把 adapter_path 指向本地
+# LoRA 时才用得到——不该随每次发版重下，更新时也不该被安装器删掉
+# （src/auto_updater.py 的 EXCLUDE 已同步排除这两个目录）。
+adapters/ export-ignore
+saves/ export-ignore

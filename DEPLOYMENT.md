@@ -163,14 +163,20 @@ python gen_activation_code.py --department "我的科室ID" --seats 5
 
 ```
 [更新分发主机]
-  ├── latest.tar.gz          (macOS 更新包)
-  ├── latest.zip             (Windows 更新包)
-  ├── latest.tar.gz.sha256   (可选：完整性校验)
-  └── latest.zip.sha256      (可选)
+  ├── latest.tar.gz            (macOS / Linux 更新包)
+  ├── latest.zip               (Windows 更新包)
+  ├── latest.tar.gz.sha256     (必需：完整性校验)
+  ├── latest.tar.gz.sig        (必需：Ed25519 签名)
+  ├── latest.zip.sha256        (必需)
+  └── latest.zip.sig           (必需)
 
 [RIS 网络共享]
   └── /shared/updates/       (指向上述目录)
 ```
+
+> ⚠️ `.sha256` 与 `.sig` **缺一即拒绝安装**（fail-closed）。少了任何一个，
+> 工作站会直接报「本地更新包缺少 …，已拒绝安装」。仅开发/内测机可设
+> `QC_UPDATE_ALLOW_UNSIGNED=1` 临时放行。
 
 ### 4.2 工作站配置
 
@@ -183,20 +189,34 @@ export QC_UPDATE_LOCAL_DIR="/Volumes/Shared/updates"
 
 ### 4.3 更新流程
 
-1. **分发主机**：将新版本更新包放入共享目录
+1. **分发主机**：将新版本更新包 + 旁挂校验文件放入共享目录
 2. **工作站**：访问 `/api/v1/update/check` → 返回本地更新包信息
-3. **工作站**：访问 `/api/v1/update/download` → 复制更新包到缓存
+3. **工作站**：应用内触发下载 → 复制到缓存并校验 `.sha256` + `.sig`
 4. **工作站**：主程序退出 → 安装脚本自动替换文件 → 重新启动
 
-### 4.4 完整性校验
+> 当前状态：`/api/v1/update/check` 已上线；下载→验签→安装的触发入口
+> 尚未接入 SPA（见 VERSION_LIFECYCLE.md §5）。在接入前，可按下述 4.4
+> 手动完成分发与校验。
+
+### 4.4 完整性校验与签名
 
 ```bash
-# 分发主机：生成校验文件
+# 分发主机：生成 .sha256 + .sig（与 CI 发布流水线同一套工具）
+python3 tools/sign_update.py latest.tar.gz latest.zip
+
+# 只想核对、不重新签名：
+python3 tools/sign_update.py --verify-only latest.tar.gz
+
+# 无 Python 环境时的降级做法（只有 .sha256，缺 .sig 仍会被客户端拒绝）：
 sha256sum latest.tar.gz > latest.tar.gz.sha256
-sha256sum latest.zip > latest.zip.sha256
 ```
 
-工作站自动校验，不匹配则拒绝安装。
+签名私钥：开发机 `~/.medical_report_qc/update_signing_key.pem`；
+CI 从仓库 secret `UPDATE_SIGNING_KEY` 读取。私钥必须与客户端内置公钥
+（`src/auto_updater.py::_UPDATE_PUBLIC_KEY_PEM`）配对，`sign_update.py`
+签完会自动回验，不匹配直接失败。
+
+工作站自动校验，不匹配或缺文件则拒绝安装。
 
 ---
 

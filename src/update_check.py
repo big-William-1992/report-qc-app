@@ -17,11 +17,14 @@ import datetime
 import version
 
 _REPO = "big-William-1992/report-qc-app"
-RELEASE_API = f"https://api.github.com/repos/{_REPO}/releases/latest"
+# 两个平台的更新包都挂在 tag `latest` 上，优先按 tag 取，避免被其它 Release
+# （如 latest-desktop）抢走 `releases/latest` 导致误报「发现新版本」。
+RELEASE_API = f"https://api.github.com/repos/{_REPO}/releases/tags/latest"
+_RELEASE_API_FALLBACK = f"https://api.github.com/repos/{_REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{_REPO}/releases/latest"
-# 源码分发（BUILD_TIME 为空）时，退回比对云端 tarball 内 src/version.py 的 APP_VERSION
-# 用 api.github.com 的 tarball 接口（raw.githubusercontent 在部分网络不可达）
-_TARBALL_URL = f"https://api.github.com/repos/{_REPO}/tarball/latest"
+# 源码分发（BUILD_TIME 为空）时，退回比对云端 src/version.py 里的 APP_VERSION
+_VERSION_FILE_API = (f"https://api.github.com/repos/{_REPO}"
+                     "/contents/src/version.py?ref=latest")
 
 
 def _parse_iso(s):
@@ -41,37 +44,38 @@ def _parse_iso(s):
 
 
 def _fetch_latest(timeout=8):
-    req = urllib.request.Request(
-        RELEASE_API,
-        headers={"User-Agent": "xingyan-qc-update",
-                 "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+    last_err = None
+    for api in (RELEASE_API, _RELEASE_API_FALLBACK):
+        try:
+            req = urllib.request.Request(
+                api,
+                headers={"User-Agent": "xingyan-qc-update",
+                         "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+    raise last_err if last_err else RuntimeError("无法获取最新 Release")
 
 
 def _fetch_cloud_version(timeout=8):
-    """从云端 tarball 内 src/version.py 解析 APP_VERSION（源码分发回退比对用）。
+    """从云端 src/version.py 解析 APP_VERSION（源码分发回退比对用）。
 
-    用 api.github.com 的 tarball 接口而非 raw.githubusercontent，
-    后者在部分网络/代理下不可达（实测 502）。tarball 仅数十 KB，内存解析即可。
+    走 Contents API + `Accept: application/vnd.github.raw`，只取这一个文件
+    （约 1KB）。仍走 api.github.com 而非 raw.githubusercontent——后者在部分
+    网络/代理下不可达（实测 502）。
+    原实现下载整个源码 tarball 进内存只为读一个文件：仓库纳入训练产物后
+    归档达数百 MB，每次检查更新都有 OOM/超时风险。
     """
     import re
-    import io
-    import tarfile
     req = urllib.request.Request(
-        _TARBALL_URL,
+        _VERSION_FILE_API,
         headers={"User-Agent": "xingyan-qc-update",
-                 "Accept": "application/vnd.github+json"})
+                 "Accept": "application/vnd.github.raw"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read()
-    tf = tarfile.open(fileobj=io.BytesIO(data))
-    for m in tf.getmembers():
-        if m.name.endswith("src/version.py"):
-            f = tf.extractfile(m)
-            text = f.read().decode("utf-8", "ignore") if f else ""
-            mm = re.search(r'APP_VERSION\s*=\s*["\']([0-9]+(?:\.[0-9]+)*)["\']', text)
-            return mm.group(1) if mm else None
-    return None
+        text = r.read(65536).decode("utf-8", "ignore")
+    mm = re.search(r'APP_VERSION\s*=\s*["\']([0-9]+(?:\.[0-9]+)*)["\']', text)
+    return mm.group(1) if mm else None
 
 
 def _ver_tuple(v):
