@@ -128,6 +128,16 @@ class TypoRulesMixin:
             return any(ms <= s and e <= me for ms, me in covered)
         def _in_seen(s, e):
             return any(ms <= s < me or ms < e <= me for ms, me in seen_spans)
+        # 跨白名单词边界豁免（2026-12-13）：滑窗切出的片段若 = 一个残留字 + 完整白名单词，
+        # 是切词伪影而非错字。典型：『右侧气胸』滑窗从「侧」起切出『侧气胸』（侧 + 白名单词『气胸』），
+        # 近音命中『液气胸』→ 高危报告里误报 low 级错字。真错字（如『膜玻璃』vs『磨玻璃』）
+        # 整段都不含白名单词，不受此豁免影响。
+        _hf_set = {w for w, _c in hf}
+        def _is_boundary_artifact(seg: str) -> bool:
+            for k in range(1, len(seg)):
+                if seg[:k] in _hf_set or seg[k:] in _hf_set:
+                    return True
+            return False
         # P0 上下文消歧：疑似错字片段若被某个更长的白名单词组完全包含
         # （如「未见明显异常」覆盖切出的「见明」），视为合法组合，豁免。
         def _inside_covered(s, e, cov):
@@ -156,6 +166,9 @@ class TypoRulesMixin:
                     if _in_seen(s, e):
                         continue
                     seg = run[i:i + ln]
+                    # 跨白名单词边界伪影（如 侧+气胸）不参与读音比对
+                    if _is_boundary_artifact(seg):
+                        continue
                     hit, cand = _hf_segment_candidates(seg, sensitivity)
                     if hit and cand:
                         best, cat, sim, _kind = cand[0]

@@ -71,3 +71,12 @@ def test_same_family_deduplicated():
 
 def test_normal_report_not_flagged():
     assert not _crit(_run("检查所见：双肺纹理清晰，未见实质性病变。\n诊断印象：胸部未见异常。"))
+
+
+def test_r19_no_boundary_artifact_on_critical_report():
+    # 2026-12-13：『右侧气胸』滑窗从「侧」起切出『侧气胸』→ 近音误报『液气胸』。
+    # 跨白名单词边界的切词伪影不应报 R19；真错字（膜玻璃→磨玻璃）仍须报。
+    f = _run("检查所见：右侧胸腔见气体影，提示气胸。\n诊断印象：右侧气胸。")
+    assert not any(x.rule_id == "R19-HOMOPHONE" for x in f), [x.message for x in f]
+    f2 = _run("检查所见：右肺上叶见膜玻璃结节。\n诊断印象：右肺上叶结节。")
+    assert any(x.rule_id == "R19-HOMOPHONE" for x in f2), [x.message for x in f2]
