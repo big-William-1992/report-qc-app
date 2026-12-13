@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "web/static/index.html"
+        ],
+        "createdAt": "2026-12-13T18:30:05.818Z",
+        "reason": "假阳性：card-body 声明 padding:0 时，子元素是 data-table（单元格自带 11px 14px）或 queue-row（14px 20px），文本并非贴着边框"
+      }
+    ]
+  }
+}

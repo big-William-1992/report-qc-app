@@ -301,8 +301,9 @@ input, select, textarea {
 .sc-rebind.capturing::after { content: ''; }
 .sidebar-version {
   margin: 4px 12px 0;
+  /* 11px 是可读性下限：版本号/客户端标识是功能文字，不是装饰性微标签 */
   color: rgba(160,174,192,0.7);
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.3px;
 }
 
@@ -319,7 +320,8 @@ input, select, textarea {
 .user-mini:hover { background: var(--sidebar-hover); }
 .user-avatar-xs {
   width: 32px; height: 32px; border-radius: 50%;
-  background: linear-gradient(135deg, #667eea, #764ba2);
+  /* 品牌蓝深浅两阶：主色 #2d6cdf 与压暗后的 #1b4ba8（同色相，不引入紫） */
+  background: linear-gradient(135deg, var(--primary, #2d6cdf), #1b4ba8);
   display: flex; align-items: center; justify-content: center;
   color: #fff; font-size: 13px; font-weight: 600; flex-shrink: 0;
 }
@@ -411,7 +413,7 @@ input, select, textarea {
 .user-dropdown:hover { background: var(--body-bg); }
 .user-avatar {
   width: 34px; height: 34px; border-radius: 50%;
-  background: linear-gradient(135deg, #667eea, #764ba2);
+  background: linear-gradient(135deg, var(--primary, #2d6cdf), #1b4ba8);
   display: flex; align-items: center; justify-content: center;
   color: #fff; font-size: 14px; font-weight: 600;
 }
@@ -1089,7 +1091,8 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
   height: 100%;
   width: 35%;
   border-radius: 3px;
-  background: linear-gradient(90deg, var(--primary), #7c3aed);
+  /* 进度条走品牌蓝单色相的明暗流动，不再混入紫色 */
+  background: linear-gradient(90deg, var(--primary), #6aa3ff, var(--primary));
   background-size: 200% 100%;
   animation: indeterminate 1.1s linear infinite;
 }
