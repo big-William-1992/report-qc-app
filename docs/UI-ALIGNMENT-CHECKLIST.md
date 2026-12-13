@@ -9,16 +9,16 @@
 
 | 规范（shadcn 侧） | 现状 | 状态 |
 |---|---|---|
-| Dialog 必须有标题 `DialogTitle`，供读屏器关联 | 5 个模态均有 `<h3>` 标题 + `aria-labelledby` | ✅ |
-| Dialog 根节点 `role="dialog" aria-modal="true"` | 5 个 `.modal-overlay` 均已补 | ✅ |
-| 关闭按钮有可读名（读屏器报"关闭"而非"×"） | 5 个 `.modal-close` 均加 `aria-label="关闭"` | ✅ |
+| Dialog 必须有标题 `DialogTitle`，供读屏器关联 | 10 个模态均有带 `id` 的 `<h3>` + `aria-labelledby` | ✅ |
+| Dialog 根节点 `role="dialog" aria-modal="true"` | 10 个 `.modal` 容器已补（role 挂在 `.modal`，外层 `.modal-overlay` 是遮罩） | ✅ |
+| 关闭按钮有可读名（读屏器报"关闭"而非"×"） | 9 个 `.modal-close` 均加 `aria-label="关闭"`（lockModal 是会话锁，刻意无关闭按钮） | ✅ |
 | 临时通知用 `role="status"` + `aria-live` 播报 | `#toastContainer` 已加 | ✅ |
 | 键盘焦点可见：仅 `:focus-visible` 显示 focus ring | 全局 + 按钮/导航/关闭钮已加，覆盖原有 `outline:none` | ✅ |
 | 表单控件关联 label（`for`/`id` 或包裹） | 元信息/设置/规则表单已有显式 label，弹簧待查 | ✅ |
-| 模态打开时焦点移入、关闭后归还（focus trap） | 未做（静态实现仅在 display 切换） | ⬜ |
-| 键盘 Esc 关闭模态 | OCR/通用确认模态支持 Esc；设置/规则/导出/样本模态未统一 | 🔄 |
-| 颜色对比度（正文 ≥ 4.5:1，小字 3:1） | 暗色模式下 `text-secondary` 对比度偏弱 | 🔄 |
-| 区域导航语义（`<nav aria-label>`、`<main>`、标题层级） | `sidebar-nav` / `.content` 已有元素，缺 aria-label | ⬜ |
+| 模态打开时焦点移入、关闭后归还（focus trap） | core.js 用 MutationObserver 监听 `.modal-overlay` 的 `style`：打开聚焦首个可聚焦控件、关闭归还触发控件；Tab/Shift+Tab 在最上层模态内循环，快捷键捕获期间让路 | ✅ |
+| 键盘 Esc 关闭模态 | settings.js 统一走 `topModalOverlay(true)` → 点目标模态的 `.modal-close`（复用各自清理逻辑）；lockModal 无关闭按钮不受影响 | ✅ |
+| 颜色对比度（正文 ≥ 4.5:1，小字 3:1） | 暗色模式下 `text-secondary` 对比度偏弱；`--text-muted` 在浅底上仅 1.7:1（49 处） | 🔄 |
+| 区域导航语义（`<nav aria-label>`、`<main>`、标题层级） | `sidebar-nav` 已加 `aria-label="主导航"`；`<main class="content">` 已有；标题层级未审 | 🔄 |
 
 ## 2. 语义色（Semantic Tokens）
 
@@ -27,7 +27,7 @@
 | 用语义变量而非硬编码色值 | `:root` 定义了 `--primary/--success/--warning/--danger/--info`，业务基本走变量 | ✅ |
 | 状态一律走 token：成功绿、警告橙、错误红、信息石板灰 | 分数卡/发现列表/徽章均用 token | ✅ |
 | 暗色主题只换 token，不逐层找补 | `[data-theme="dark"]` 集中覆盖一组变量 | ✅ |
-| 残留硬编码色收敛到 token | 少量 `#667eea/#764ba2` 渐变、`#1e54c7` hover 深蓝 | 🔄 |
+| 残留硬编码色收敛到 token | 8375cb9 已去掉 `#667eea/#764ba2` 紫色渐变与 `#7c3aed` 进度条；`#1e54c7` hover 深蓝待收敛 | 🔄 |
 
 ## 3. 组件语义（Composition）
 

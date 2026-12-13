@@ -125,7 +125,7 @@
   </div>
 
   <!-- 导航宫格：图标在上、文字在下，两列排布 -->
-  <nav class="sidebar-nav">
+  <nav class="sidebar-nav" aria-label="主导航">
     <div class="nav-section-label">工作台</div>
     <div class="nav-grid">
       <div class="nav-cell active" data-page="qc" onclick="switchPage('qc',this)">
@@ -623,9 +623,9 @@
           </div>
           <div class="card-body" style="padding:0;overflow:auto;max-height:520px;">
             <table class="data-table" id="risTable">
-              <thead><tr><th style="width:34px"></th><th>患者</th><th>性别/年龄</th><th>模态</th><th>部位</th><th>报告摘要</th></tr></thead>
+              <thead><tr><th style="width:34px"></th><th>患者</th><th>性别/年龄</th><th>模态</th><th>部位</th><th>报告医师</th><th>报告摘要</th></tr></thead>
               <tbody id="risBody">
-                <tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">点击「拉取报告」获取数据</td></tr>
+                <tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">点击「拉取报告」获取数据</td></tr>
               </tbody>
             </table>
           </div>
@@ -873,10 +873,10 @@
 
       <!-- 新增错字对模态 -->
       <div class="modal-overlay" id="typoAddModal" style="display:none;">
-        <div class="modal" style="max-width:420px;">
+        <div class="modal" style="max-width:420px;" role="dialog" aria-modal="true" aria-labelledby="typoAddModalTitle">
           <div class="modal-header">
-            <h3>新增错字词条</h3>
-            <button class="modal-close" onclick="closeTypoAddModal()">×</button>
+            <h3 id="typoAddModalTitle">新增错字词条</h3>
+            <button class="modal-close" aria-label="关闭" onclick="closeTypoAddModal()">×</button>
           </div>
           <div class="modal-body">
             <div class="form-group"><label>错词（误写的写法）</label>
@@ -893,10 +893,10 @@
 
       <!-- 批量导入模态 -->
       <div class="modal-overlay" id="typoImportModal" style="display:none;">
-        <div class="modal" style="max-width:520px;">
+        <div class="modal" style="max-width:520px;" role="dialog" aria-modal="true" aria-labelledby="typoImportModalTitle">
           <div class="modal-header">
-            <h3>批量导入错字对</h3>
-            <button class="modal-close" onclick="closeTypoImportModal()">×</button>
+            <h3 id="typoImportModalTitle">批量导入错字对</h3>
+            <button class="modal-close" aria-label="关闭" onclick="closeTypoImportModal()">×</button>
           </div>
           <div class="modal-body">
             <div class="form-group"><label>每行一条 <code>错词=正词</code>（自动跳过无效/反向冲突项）</label>
@@ -932,10 +932,10 @@
 
 <!-- ========== 框选 OCR 模态（PACS 屏幕三区识别） ========== -->
 <div class="modal-overlay" id="ocrModal" style="display:none">
-  <div class="modal ocr-modal">
+  <div class="modal ocr-modal" role="dialog" aria-modal="true" aria-labelledby="ocrModalTitle">
     <div class="modal-header">
-      <h3>📷 框选 OCR · PACS 屏幕三区识别</h3>
-      <button class="modal-close" onclick="closeOcrModal()">✕</button>
+      <h3 id="ocrModalTitle">📷 框选 OCR · PACS 屏幕三区识别</h3>
+      <button class="modal-close" aria-label="关闭" onclick="closeOcrModal()">✕</button>
     </div>
     <div class="modal-body">
       <div class="ocr-toolbar">
@@ -972,10 +972,10 @@
 
 <!-- ========== 反馈模态 ========== -->
 <div class="modal-overlay" id="feedbackModal" style="display:none">
-  <div class="modal" style="max-width:480px">
+  <div class="modal" style="max-width:480px" role="dialog" aria-modal="true" aria-labelledby="feedbackModalTitle">
     <div class="modal-header">
-      <h3>💬 意见反馈</h3>
-      <button class="modal-close" onclick="closeFeedback()">✕</button>
+      <h3 id="feedbackModalTitle">💬 意见反馈</h3>
+      <button class="modal-close" aria-label="关闭" onclick="closeFeedback()">✕</button>
     </div>
     <div class="modal-body">
       <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">
@@ -1011,10 +1011,10 @@
 
 <!-- ========== 设置模态 ========== -->
 <div class="modal-overlay" id="settingsModal" style="display:none">
-  <div class="modal" style="max-width:560px">
+  <div class="modal" style="max-width:560px" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="modal-header">
-      <h3>⚙️ 系统设置</h3>
-      <button class="modal-close" onclick="closeSettings()">✕</button>
+      <h3 id="settingsModalTitle">⚙️ 系统设置</h3>
+      <button class="modal-close" aria-label="关闭" onclick="closeSettings()">✕</button>
     </div>
     <div class="modal-body">
       <div class="form-grid">
@@ -1150,10 +1150,10 @@
 
 <!-- ========== 更新模态：检查 → 下载（含进度）→ 验签 → 安装重启 ========== -->
 <div class="modal-overlay" id="updateModal" style="display:none">
-  <div class="modal" style="max-width:460px">
+  <div class="modal" style="max-width:460px" role="dialog" aria-modal="true" aria-labelledby="updTitle">
     <div class="modal-header">
       <h3 id="updTitle">检查更新</h3>
-      <button class="modal-close" onclick="closeUpdateModal()">✕</button>
+      <button class="modal-close" aria-label="关闭" onclick="closeUpdateModal()">✕</button>
     </div>
     <div class="modal-body">
       <div id="updMsg" style="font-size:13px;line-height:1.7;color:var(--text-primary);white-space:pre-wrap;"></div>
@@ -1174,10 +1174,10 @@
 
 <!-- ========== 导出格式选择模态（pywebview 不支持 prompt，用按钮选择） ========== -->
 <div class="modal-overlay" id="exportFmtModal" style="display:none">
-  <div class="modal" style="max-width:560px">
+  <div class="modal" style="max-width:560px" role="dialog" aria-modal="true" aria-labelledby="exportFmtTitle">
     <div class="modal-header">
       <h3 id="exportFmtTitle">选择导出格式</h3>
-      <button class="modal-close" onclick="closeExportFmtModal()">✕</button>
+      <button class="modal-close" aria-label="关闭" onclick="closeExportFmtModal()">✕</button>
     </div>
     <div class="modal-body">
       <div id="exportFmtDesc" style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;"></div>
@@ -1212,10 +1212,10 @@
 
 <!-- ========== 样本详情模态 ========== -->
 <div class="modal-overlay" id="sampleModal" style="display:none">
-  <div class="modal" style="max-width:760px">
+  <div class="modal" style="max-width:760px" role="dialog" aria-modal="true" aria-labelledby="sampleModalTitle">
     <div class="modal-header">
       <h3 id="sampleModalTitle">📄 样本详情</h3>
-      <button class="modal-close" onclick="closeSampleModal()">✕</button>
+      <button class="modal-close" aria-label="关闭" onclick="closeSampleModal()">✕</button>
     </div>
     <div class="modal-body" id="sampleModalBody" style="max-height:60vh;overflow:auto;"></div>
     <div class="modal-footer">
@@ -1231,9 +1231,9 @@
 <!-- ========== 会话解锁模态（无操作自动锁定后重回工位） ========== -->
 <!-- 独立于启动闸门：锁定时不显示「注册/改密/激活」入口，不给未授权者任何绕行路径 -->
 <div class="modal-overlay" id="lockModal" style="display:none">
-  <div class="modal" style="max-width:380px">
+  <div class="modal" style="max-width:380px" role="dialog" aria-modal="true" aria-labelledby="lockModalTitle">
     <div class="modal-header">
-      <h3>🔒 会话已锁定</h3>
+      <h3 id="lockModalTitle">🔒 会话已锁定</h3>
     </div>
     <div class="modal-body">
       <p class="gate-hint" id="lockHint">长时间无操作，已自动锁定。请输入密码继续。</p>

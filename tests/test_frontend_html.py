@@ -51,3 +51,20 @@ def test_every_modal_overlay_has_dismiss_control():
         checked += 1
         assert 'class="modal-close"' in body, f"{oid} 缺少 .modal-close 关闭按钮"
     assert checked >= 5, f"只解析到 {checked} 个可关闭模态，正则可能失效"
+
+
+def test_modal_aria_coverage():
+    """每个模态都要有 role=dialog / aria-modal / aria-labelledby，关闭按钮有可读名。
+
+    UI-ALIGNMENT-CHECKLIST §1 曾把这三行标成 ✅，实际只有 confirmModal 有——
+    状态标记必须由测试兜底，否则文档会再次漂移。
+    """
+    html = _html()
+    dialogs = html.count('role="dialog"')
+    assert dialogs >= 10, f"只有 {dialogs} 个 role=dialog"
+    assert html.count('aria-modal="true"') == dialogs, "aria-modal 数量与 role=dialog 不一致"
+    assert html.count("aria-labelledby=") == dialogs, "aria-labelledby 数量与 role=dialog 不一致"
+    closes = html.count('class="modal-close"')
+    labelled = len(re.findall(r'<button class="modal-close"[^>]*aria-label="关闭"', html))
+    assert labelled == closes, f"{closes - labelled} 个关闭按钮缺 aria-label"
+    assert '<nav class="sidebar-nav" aria-label=' in html, "侧边导航缺 aria-label"
