@@ -769,11 +769,13 @@ def install_and_relaunch(archive_path, published_at=None):
 
 
 def download_async(dest, progress_cb=None, done_cb=None, timeout=180):
-    """后台线程下载；done_cb(exc_or_None, dest) 在子线程调用。"""
+    """后台线程下载；progress_cb(done, total) 在子线程调用，done_cb(exc_or_None, dest)。"""
     def _run():
         err = None
         try:
-            download(dest, progress_cb, timeout=timeout)
+            # 注意：不要写成 err = download(...) —— download 成功时返回 dest 路径，
+            # 会被误当成异常传给 done_cb，调用方据此把成功判成失败。
+            download(dest, progress_cb=progress_cb, timeout=timeout)
         except Exception as e:  # noqa: BLE001
             err = e
         if done_cb:

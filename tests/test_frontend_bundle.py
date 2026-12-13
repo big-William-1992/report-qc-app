@@ -64,3 +64,15 @@ def test_bundle_has_no_module_syntax():
         s = line.strip()
         assert not (s.startswith("import ") or s.startswith("export ")), \
             f"第 {i} 行残留模块语法：{s[:80]}"
+
+
+def test_bundle_runs_startup_gate():
+    """bundle 必须在顶层调用 bootstrapGate()。
+
+    启动调用原本只写在 app.js 里，而 app.js 不参与打包 → 调用整体丢失：
+    全新安装直接落进工作台且显示「未登录」，免责声明/建号闸门永远不出现。
+    这里按「顶格（无缩进）的调用」断言，排除 gateAccept 内部那次调用。
+    """
+    lines = open(_BUNDLE, encoding="utf-8").read().splitlines()
+    calls = [i for i, line in enumerate(lines, 1) if line == "bootstrapGate();"]
+    assert calls, "app.bundle.js 顶层缺少启动调用 bootstrapGate();"

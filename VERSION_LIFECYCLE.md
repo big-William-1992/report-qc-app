@@ -61,7 +61,8 @@ v4.x → v4.y（小版本）
 > - macOS / Linux 源码归档改为 tag `latest` 上的 `latest.tar.gz` 资产
 >   （`git archive --prefix=report-qc-app/` 打包并一并签名）——动态 tarball 接口
 >   无法附带旁挂文件，原先在 fail-closed 策略下永远装不上。
-> - SPA 的「检查更新」目前只展示版本号，下载→验证→安装的闭环尚未接入前端。
+> - SPA 已接通完整闭环：设置页「检查更新」→ `/update/check` → `/update/download`
+>   （后台下载 + 进度轮询 + 验签）→ `/update/install`（管理员，起独立安装进程并重启）。
 
 ## 6. 安全更新
 

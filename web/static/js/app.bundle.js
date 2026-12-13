@@ -3677,22 +3677,159 @@ async function submitFeedback() {
   } catch (e) { document.getElementById('fbErr').textContent = e.message; }
 }
 
-// ==================== 检查更新（2026-09-12 商业化） ====================
+// ==================== 检查更新 / 下载 / 安装（2026-12 闭环） ====================
+// 后端三段式：/update/check 报有无新版 → /update/download 后台拉包并做
+// fail-closed 校验（.sha256 + .sig）→ /update/install 起独立安装进程并重启。
+let _updPoll = null;
+
 async function checkForUpdate() {
   const btn = document.getElementById('updateCheckBtn');
   if (btn) btn.disabled = true;
   try {
-    const res = await apiFetch('/api/v1/version');
+    const res = await apiFetch('/api/v1/update/check');
     const d = await res.json();
-    if (d.ok) {
-      toast('当前版本 v' + d.data.version + '（已是最新版）', 'success');
+    if (!d.ok) throw new Error(d.message || '检查失败');
+    const info = d.data || {};
+    if (info.status === 'update') {
+      openUpdateModal(info);
+    } else if (info.status === 'latest') {
+      toast('已是最新版本', 'success');
     } else {
-      toast('当前版本 v' + (d.data.version || '未知'), 'info');
+      toast(info.message || '无法判断版本（当前为开发/源码版本）', 'info');
     }
   } catch (e) {
     toast('检查更新失败：' + e.message, 'error');
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+function openUpdateModal(info) {
+  _setUpdErr('');
+  document.getElementById('updTitle').textContent = '发现新版本';
+  document.getElementById('updMsg').textContent = info.message || '有可用更新。';
+  document.getElementById('updProgressWrap').style.display = 'none';
+  document.getElementById('updBar').style.width = '0%';
+  const act = document.getElementById('updActionBtn');
+  act.style.display = '';
+  act.disabled = false;
+  act.textContent = '⬇ 下载更新';
+  act.onclick = startUpdateDownload;
+  const closeBtn = document.getElementById('updCloseBtn');
+  closeBtn.disabled = false;
+  closeBtn.textContent = '关闭';
+  document.getElementById('updateModal').style.display = 'flex';
+}
+
+function closeUpdateModal() {
+  if (_updPoll) { clearInterval(_updPoll); _updPoll = null; }
+  document.getElementById('updateModal').style.display = 'none';
+}
+
+function _setUpdErr(msg) {
+  const el = document.getElementById('updErr');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.style.display = msg ? 'block' : 'none';
+}
+
+async function startUpdateDownload() {
+  const act = document.getElementById('updActionBtn');
+  act.disabled = true;
+  act.textContent = '下载中…';
+  _setUpdErr('');
+  document.getElementById('updProgressWrap').style.display = 'block';
+  try {
+    const res = await apiFetch('/api/v1/update/download', { method: 'POST' });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '开始下载失败');
+    _renderUpdProgress(d.data);
+    if (_updPoll) clearInterval(_updPoll);
+    _updPoll = setInterval(_pollUpdateProgress, 800);
+  } catch (e) {
+    act.disabled = false;
+    act.textContent = '⬇ 下载更新';
+    _setUpdErr(e.message);
+  }
+}
+
+function _renderUpdProgress(st) {
+  if (!st) return;
+  const bar = document.getElementById('updBar');
+  const status = document.getElementById('updStatus');
+  const mb = b => (b / 1048576).toFixed(1);
+  if (st.state === 'downloading') {
+    const pct = st.total > 0 ? Math.min(100, Math.round(st.done * 100 / st.total)) : 0;
+    bar.style.width = pct + '%';
+    status.textContent = st.total > 0
+      ? `下载中 ${pct}%（${mb(st.done)} / ${mb(st.total)} MB）`
+      : `下载中… ${mb(st.done)} MB`;
+  } else if (st.state === 'ready') {
+    bar.style.width = '100%';
+    status.textContent = '下载完成，签名校验通过';
+  } else if (st.state === 'error') {
+    status.textContent = '下载或校验失败';
+  }
+}
+
+async function _pollUpdateProgress() {
+  try {
+    const res = await apiFetch('/api/v1/update/progress');
+    const d = await res.json();
+    if (!d.ok) return;
+    const st = d.data || {};
+    _renderUpdProgress(st);
+    if (st.state === 'ready') {
+      if (_updPoll) { clearInterval(_updPoll); _updPoll = null; }
+      _onUpdateReady();
+    } else if (st.state === 'error') {
+      if (_updPoll) { clearInterval(_updPoll); _updPoll = null; }
+      _setUpdErr(st.error || '更新失败');
+      const act = document.getElementById('updActionBtn');
+      act.disabled = false;
+      act.textContent = '重试下载';
+      act.onclick = startUpdateDownload;
+    }
+  } catch (e) { /* 单次轮询失败不打断流程 */ }
+}
+
+function _onUpdateReady() {
+  document.getElementById('updTitle').textContent = '更新已就绪';
+  document.getElementById('updMsg').textContent =
+    '更新包已下载并通过签名校验。\n点击「安装并重启」后，程序会退出、替换文件并自动重新打开（约 10 秒）。';
+  const act = document.getElementById('updActionBtn');
+  act.style.display = '';
+  act.disabled = false;
+  act.textContent = '🔄 安装并重启';
+  act.onclick = startUpdateInstall;
+}
+
+async function startUpdateInstall() {
+  if (AUTH.role !== 'admin') {
+    _setUpdErr('需要管理员账号才能执行安装（这是机器级操作）。');
+    return;
+  }
+  const ok = await confirmAction('安装更新',
+    '程序将退出并自动重启以完成更新，确定继续？', false, '安装并重启');
+  if (!ok) return;
+  const act = document.getElementById('updActionBtn');
+  act.disabled = true;
+  act.textContent = '启动安装…';
+  try {
+    const res = await apiFetch('/api/v1/update/install', { method: 'POST' });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '启动安装失败');
+    document.getElementById('updMsg').textContent =
+      d.message || '更新已开始，程序即将退出并重启。';
+    document.getElementById('updProgressWrap').style.display = 'none';
+    act.style.display = 'none';
+    const closeBtn = document.getElementById('updCloseBtn');
+    closeBtn.disabled = true;
+    closeBtn.textContent = '正在重启…';
+  } catch (e) {
+    act.disabled = false;
+    act.textContent = '🔄 安装并重启';
+    _setUpdErr(e.message);
   }
 }
 
@@ -3757,7 +3894,7 @@ async function loadChangelog() {
 }
 
 
-Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, refreshLicenseInfo, loadChangelog });
+Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, openUpdateModal, closeUpdateModal, startUpdateDownload, startUpdateInstall, refreshLicenseInfo, loadChangelog });
 
 // 启动闸门（首次运行必须走到：免责 → 建号/登录）。
 // app.bundle.js 只拼接 modules/*.js，带不进 app.js 里的 `bootstrapGate();`，
