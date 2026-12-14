@@ -167,13 +167,19 @@ jobs:
 
       # ---- 代码签名（Authenticode）：仅当仓库配置了 WINDOWS_CODESIGN_PFX 才执行 ----
       # 未配置时跳过，现有「未签名构建」行为不变（SmartScreen 会警告，但不阻断）。
+      # 注意：secrets 不允许出现在 steps.if（GitHub 官方 Context availability 表），
+      # 用在那里会让整个 workflow 文件校验失败（0 job + "workflow file issue"），
+      # 2026-10-15 起本文件因此一直没跑起来。改为脚本内判空跳过，行为等价。
       - name: Sign exe (Authenticode)
-        if: ${{ secrets.WINDOWS_CODESIGN_PFX != '' }}
         shell: bash
         env:
           PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX }}
           PFX_PW: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
         run: |
+          if [ -z "$PFX_B64" ]; then
+            echo "未配置 WINDOWS_CODESIGN_PFX，跳过 exe 签名"
+            exit 0
+          fi
           echo "$PFX_B64" | base64 -d > codesign.pfx
           ST=$(find "/c/Program Files (x86)/Windows Kits/10/bin" -name signtool.exe -path '*x64*' 2>/dev/null | head -1)
           [ -z "$ST" ] && ST=$(find "/c/Program Files (x86)/Windows Kits" -name signtool.exe 2>/dev/null | head -1)
@@ -437,12 +443,16 @@ jobs:
 
       # ---- 安装包签名（Authenticode）：需 WINDOWS_CODESIGN_PFX（codesign.pfx 由上方 exe 签名步生成）----
       - name: Sign installer (Authenticode)
-        if: ${{ secrets.WINDOWS_CODESIGN_PFX != '' }}
         shell: bash
         env:
           PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX }}
           PFX_PW: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
         run: |
+          # 同上：secrets 不能用于 steps.if，改为脚本内判空跳过
+          if [ -z "$PFX_B64" ]; then
+            echo "未配置 WINDOWS_CODESIGN_PFX，跳过安装包签名"
+            exit 0
+          fi
           ST=$(find "/c/Program Files (x86)/Windows Kits/10/bin" -name signtool.exe -path '*x64*' 2>/dev/null | head -1)
           [ -z "$ST" ] && ST=$(find "/c/Program Files (x86)/Windows Kits" -name signtool.exe 2>/dev/null | head -1)
           for f in installer/*.exe; do
