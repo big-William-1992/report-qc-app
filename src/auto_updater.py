@@ -161,6 +161,13 @@ with tarfile.open(TAR) as tf:
 roots = [d for d in os.listdir(TMP) if os.path.isdir(os.path.join(TMP, d))]
 SRC = os.path.join(TMP, roots[0]) if roots else TMP
 
+# 空包守卫（2026-12-15 e2e 实测发现）：SRC 里一个文件都没有就直接拒绝。
+# 没有它，下面的流程会把旧应用树删光、又无新文件可装，等于清空应用
+# （备份 _old 也会在收尾清理时被删掉，无法回滚）。
+if not any(os.path.isfile(os.path.join(dp, fn))
+           for dp, _dn, fns in os.walk(SRC) for fn in fns):
+    raise RuntimeError("更新包内容为空，已拒绝安装")
+
 # 备份用户私有数据
 BAK = os.path.join(APP_DIR, "update", "_bak")
 shutil.rmtree(BAK, ignore_errors=True)
