@@ -52,7 +52,9 @@ exclude_lines =
     except ImportError:
     except ModuleNotFoundError:
     # 可选规则（R16/R19 默认关闭）
-    if not self.rules_config.get("enable_
+    # 注意：exclude_lines 每行都是**正则**，括号必须转义，否则整份报告报
+    # "missing ), unterminated subpattern" 直接生成失败（2026-12 修）
+    if not self\.rules_config\.get\("enable_
 
 [html]
 directory = coverage_html
