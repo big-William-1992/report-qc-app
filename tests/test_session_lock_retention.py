@@ -213,3 +213,18 @@ def test_bundle_retention_wiring():
     assert "runRetentionCleanup" in text
     assert "/api/v1/admin/retention/preview" in text
     assert "/api/v1/admin/retention/cleanup" in text
+
+
+# ---------------------------- 健康检查 DB 探测 ----------------------------
+
+def test_health_reports_db_connected(client):
+    """/health 的 db 字段必须是真实探测结果。
+
+    回归：get_db() 是 FastAPI 依赖生成器（yield 型），此前被当成上下文管理器
+    `with get_db() as sess` 使用，必然抛 TypeError——健康检查的数据库探测
+    从来没真正跑过，永远返回 "error: TypeError"。
+    """
+    d = client.get("/api/v1/health").json()
+    assert d["ok"] is True
+    assert d["data"]["db"] == "connected", f"DB 探测失效：{d['data']['db']}"
+    assert d["data"]["status"] == "up"

@@ -1642,12 +1642,18 @@ def health():
     data: Dict[str, Any] = {"status": "up", "version": APP_VERSION}
 
     # DB 连通性检测
+    # 2026-12 修：get_db() 是 FastAPI 的依赖生成器（yield 型），不是上下文管理器。
+    # 原来 `with get_db() as _sess` 必然抛 TypeError（生成器不支持 with），
+    # 于是 /health 的 db 字段永远返回 "error: TypeError"——这个探测从未真正跑过。
+    # 这里直接用 SessionLocal()，与其它端点的用法一致。
     try:
-        from server import db as _db_mod
         from sqlalchemy import text as _text
-        with _db_mod.get_db() as _sess:
+        _sess = SessionLocal()
+        try:
             _sess.execute(_text("SELECT 1"))
-        data["db"] = "connected"
+            data["db"] = "connected"
+        finally:
+            _sess.close()
     except Exception as _db_exc:
         data["db"] = f"error: {type(_db_exc).__name__}"
 
