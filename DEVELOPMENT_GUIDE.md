@@ -70,18 +70,19 @@ ruff check --select E9,F63,F7,F821,F822,F811,F401,F702,B018 src/ server/
 ```
 report-qc-app/
 ├── src/                     # 核心引擎（零第三方依赖为主）
-│   ├── engine.py            # 引擎入口
-│   ├── engine/              # 引擎子模块（Mixin 模式）
-│   ├── assets/              # 词表 JSON、OCR 模型
+│   ├── engine/              # ★ 质控引擎唯一实现（Mixin 模式，对外经 __init__.py 导出）
+│   ├── samplelib.py         # 样本库（走 server/db 的 ORM，与账号库同库）
+│   ├── backup.py            # 备份/恢复（_resolve_known 统一路径解析）
 │   ├── paths.py             # 资源路径解析（frozen 双模式）
 │   └── ...
 ├── server/                  # FastAPI 后端
-│   ├── main.py              # 应用入口 + 路由注册
-│   ├── models.py            # ORM 模型
+│   ├── main.py              # 应用入口 + 全部 /api/v1 端点 + 静态托管
+│   ├── db.py                # SQLAlchemy 数据层（唯一库位置定义）
+│   ├── models.py            # ★ ORM 模型（唯一 schema 真相源）
 │   ├── schemas.py           # Pydantic 模型
 │   ├── deps.py              # 依赖注入
 │   ├── security.py          # 鉴权
-│   └── routes/              # 路由模块（按领域拆分）
+│   └── routes/              # 路由模块（每个都必须被 main.py include_router）
 ├── web/static/              # SPA 前端
 │   ├── index.html           # SPA 入口
 │   ├── css/style.css        # 样式
@@ -246,15 +247,19 @@ function escapeHtml(text) {
 ```
 1. 在 web/static/js/modules/ 创建或修改模块源文件
 2. 在模块末尾用 Object.assign(window, {...}) 导出函数
-3. 用 Python 脚本重新打包 app.bundle.js
+3. 运行 python3 tools/build_bundle.py 重新生成 app.bundle.js（必须！）
 4. 在 index.html 中更新 ?v= 缓存版本号
 5. 验证 file:// 和 http:// 两种协议下均正常
 ```
 
-**打包脚本**：
+**打包脚本**（2026-09-30 新增；此前文档里的 `tools/rebuild_bundle.py` **并不存在**，
+bundle 靠手工拼接，于是 v4.3.6 忘了剥掉 import/export，前端直接白屏）：
 ```bash
-python tools/rebuild_bundle.py
+python3 tools/build_bundle.py          # 生成
+python3 tools/build_bundle.py --check  # 自检是否同步（tests/test_frontend_bundle.py 会跑）
 ```
+> 生成的 bundle 必须是**合法经典脚本**：顶层不得有 import/export，
+> 因为 index.html 用 `<script src="js/app.bundle.js">` 加载（file:// 下 ES 模块会被 CORS 拦）。
 
 ### 3.3 CSS
 
@@ -380,7 +385,7 @@ grep -r "患者姓名" --include="*.py" src/ server/  # 应为空（脱敏逻辑
 
 ```
 1. 修改 web/static/js/modules/*.js
-2. 重新打包：python tools/rebuild_bundle.py
+2. 重新打包：python3 tools/build_bundle.py --check（不一致就再跑不带 --check 的生成）
 3. 更新 index.html 缓存版本号：?v=YYYYMMDD
 4. 验证两种加载模式：
    - file:// 双击 index.html

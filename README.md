@@ -2,7 +2,18 @@
 
 > 面向放射科医生的影像报告智能质控助手：粘贴即查、复制即控、后台快捷键一键质控、离线 OCR 自动回填、按错误严重度红/橙/蓝高亮、样本沉淀、科室报表、责任到人。
 
-> ⚠️ **合规与免责**：本软件为报告质量**辅助核查**工具，**不替代医师诊断**。涉及二类医疗器械与等保三级相关合规要求，请在正式临床使用前完成相应注册与测评。所有报告数据**仅存本机 / 院内内网，不出域**。
+> ⚠️ **定位与免责（2026-09-30）**：本软件为**实验性质**的报告质量**辅助核查**工具，
+> 用于技术验证/科研/教学；**非医疗器械，不提供诊断结论、不替代医师判断、不得用于临床诊断**。
+> 若要在真实临床工作流中正式使用，必须**重新评估监管定性**并完成相应注册/测评
+> （见 [docs/DISCLAIMER.md](docs/DISCLAIMER.md) 与 [docs/OPEN_DECISIONS.md](docs/OPEN_DECISIONS.md) D1）。
+> 默认配置下报告数据**仅存本机 / 院内内网**；联网行为（RIS/PACS 直连、浮动授权心跳、
+> 自动更新、可选的云端 LLM）已在免责声明中逐条列明。
+>
+> 📄 **许可**：非商业用途（科研/教学/个人/非营利与公共机构）按
+> [PolyForm Noncommercial License 1.0.0](LICENSE) **免费**使用；
+> **商业用途（含医院/企业诊疗或经营活动）需取得商业许可**（年费订阅即商业许可）。
+> 2026-09-30 及更早版本为 MIT（存档 [LICENSE-MIT](LICENSE-MIT)，对已发布版本永久有效），
+> 变更记录见 [LICENSE-HISTORY.md](LICENSE-HISTORY.md)。
 
 ---
 
@@ -17,7 +28,10 @@
 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) | 发布清单——发布流程、验证步骤、回滚方案 |
 | [USER_GUIDE.md](USER_GUIDE.md) | 用户指南——面向放射科医生的操作手册 |
 | [CHANGELOG.md](CHANGELOG.md) | 变更日志——版本历史 |
+| [LICENSE](LICENSE) / [NOTICE.md](NOTICE.md) | 许可条款（PolyForm Noncommercial 1.0.0）与 Required Notice、第三方组件清单 |
+| [LICENSE-HISTORY.md](LICENSE-HISTORY.md) / [LICENSE-MIT](LICENSE-MIT) | 许可变更分界与旧 MIT 文本存档 |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | 部署指南——多机部署、浮动授权、离线更新 |
+| [docs/LLM_MODEL_DEPLOYMENT.md](docs/LLM_MODEL_DEPLOYMENT.md) | LLM 语义质控模型部署——Ollama/MLX/云端三形态、`prompt_mode` 参数 |
 | [DATA_SECURITY.md](DATA_SECURITY.md) | 数据安全白皮书——架构安全、加密、备份 |
 | [PRIVACY_POLICY.md](PRIVACY_POLICY.md) | 隐私政策——PIPL 合规 |
 | [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) | 服务条款——¥59/年定价、退款政策 |
@@ -26,6 +40,19 @@
 | [docs/接口文档_程序化API.md](docs/接口文档_程序化API.md) | 程序化 API 调用规范 |
 | [docs/INSTALL.md](docs/INSTALL.md) | 安装与权限配置 |
 | [docs/ACTIVATION.md](docs/ACTIVATION.md) | 授权、试用期与激活码流程 |
+| [AGENTS.md](AGENTS.md) | **给 AI/新人的硬约定**（前端经典脚本、单一实现、数据层、迁移、测试隔离、门禁） |
+| [docs/OPEN_DECISIONS.md](docs/OPEN_DECISIONS.md) | **待决策清单**（D1 已定实验性质；许可模式/定价/等保/备份加密等 9 项待定） |
+| [docs/LICENSE_OPTIONS.md](docs/LICENSE_OPTIONS.md) | **许可模式选择（D2）**：MIT 与订阅制的冲突事实、后果、4 个选项与建议 |
+| [docs/DISCLAIMER.md](docs/DISCLAIMER.md) | 免责声明与合规说明（与 README 口径一致） |
+| [docs/COMPLIANCE_GAP_ANALYSIS.md](docs/COMPLIANCE_GAP_ANALYSIS.md) | 合规差距分析——法规清单、定性判定、等保逐控制点、PHI 分级、里程碑 |
+| [docs/CLINICAL_VALIDATION_PLAN.md](docs/CLINICAL_VALIDATION_PLAN.md) | 临床验证方案——双人盲法+仲裁、样本量、统计方法、图表清单 |
+| [docs/EVAL_SET_GUIDE.md](docs/EVAL_SET_GUIDE.md) | 语义评测集标注与打分指南（研究 A/B 分开，拒收银标） |
+| [docs/DELIVERY_HARDENING.md](docs/DELIVERY_HARDENING.md) | 交付硬化——反代/TLS/服务化/备份灾备/离线签名/上线清单 |
+| [docs/PRICING_AND_PACKAGING.md](docs/PRICING_AND_PACKAGING.md) | 定价与打包建议——分层套餐、价格带、报价单模板、红线话术 |
+| [docs/SERVICE_AND_ORDER_AGREEMENT.md](docs/SERVICE_AND_ORDER_AGREEMENT.md) | **服务与订购协议（拟稿，待律师定稿）**——纯服务口径（软件免费、只卖服务）+ 待确认清单 |
+| [docs/ORDER_FORM_TEMPLATE.md](docs/ORDER_FORM_TEMPLATE.md) | 服务订购单/报价单模板（附件 A 服务规格表），报价只换表不动法律文本 |
+| [docs/ROUTES_SPLIT_PLAN.md](docs/ROUTES_SPLIT_PLAN.md) | `server/main.py` 拆分计划（89 端点的分阶段方案与验收条件） |
+| [docs/reviews/](docs/reviews/) | 历史审查/修复报告归档（活文档见上表，历史报告放这里） |
 
 ---
 
@@ -317,6 +344,6 @@ ruff check --select E9,F63,F7,F821,F822,F811,F401,F702,B018 src/ server/
 
 > 完整测试策略见 [TESTING_STRATEGY.md](TESTING_STRATEGY.md)。
 
-- 单元测试：418 收集 / 408 通过 / 10 跳过（pytest）
+- 单元测试：645 通过 / 11 跳过（pytest）
 - E2E 测试：Playwright
 - CI 门禁：pytest 全量 + ruff 致命规则

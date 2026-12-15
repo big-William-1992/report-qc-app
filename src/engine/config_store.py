@@ -40,24 +40,76 @@ def _assets_dir() -> str:
 
 
 def _rules_config_path() -> str:
-    """定位规则配置：打包后优先用用户可写目录(%APPDATA%/MedicalReportQC)，
-    不存在则从 exe 同级 assets 复制初始文件，避免安装到 Program Files 后只读。"""
-    if getattr(sys, "frozen", False):
-        user_dir = os.path.join(os.path.expandvars("%APPDATA%"), "MedicalReportQC")
-        user_path = os.path.join(user_dir, "rules_config.json")
-        if not os.path.exists(user_path):
-            src = app_paths.frozen_resource_dir("assets", "rules_config.json")
-            try:
-                os.makedirs(user_dir, exist_ok=True)
-                if os.path.exists(src):
-                    shutil.copyfile(src, user_path)
-            except Exception:
-                return src
-        return user_path
-    return os.path.join(_assets_dir(), "rules_config.json")
+    """定位规则配置（**单一来源**：src/paths.rules_config_path()）。
+
+    2026-09-30 修复：本函数此前自己算路径，frozen 分支硬编码 `%APPDATA%` 且缺
+    `os.path.isabs()` 守卫 —— 在 POSIX 上 `os.path.expandvars("%APPDATA%")` 既不
+    展开也不是绝对路径，于是会落到**相对路径** `%APPDATA%/MedicalReportQC/`，
+    即在进程启动目录建出一个字面 `%APPDATA%` 目录，规则配置写到野路径；
+    而 src/backup.py 用的是 paths.rules_config_path() → 用户维护的错别字/规则
+    既进不了备份、恢复也写不回真正生效的位置。
+    同仓库的 paths.ocr_config_path()/user_data_dir() 都带 isabs 守卫，只有这里漏了。
+    """
+    try:
+        import paths as _paths
+        return _paths.rules_config_path()
+    except Exception:  # pragma: no cover - paths 随包分发，几乎不可达
+        if getattr(sys, "frozen", False):
+            import platform as _plt
+            if _plt.system() == "Windows":
+                base = os.path.expandvars("%APPDATA%")
+            elif _plt.system() == "Darwin":
+                base = os.path.join(os.path.expanduser("~"),
+                                    "Library", "Application Support")
+            else:
+                base = os.path.expanduser("~")
+            user_dir = os.path.join(base, "MedicalReportQC")
+            user_path = os.path.join(user_dir, "rules_config.json")
+            if not os.path.exists(user_path):
+                src = app_paths.frozen_resource_dir("assets", "rules_config.json")
+                try:
+                    os.makedirs(user_dir, exist_ok=True)
+                    if os.path.exists(src):
+                        shutil.copyfile(src, user_path)
+                except Exception:
+                    return src
+            return user_path
+        return os.path.join(_assets_dir(), "rules_config.json")
 
 
 RULES_CONFIG_PATH = _rules_config_path()
+
+
+def user_whitelist_path() -> str:
+    """反馈闭环学习词表路径（assets/lexicons/user_whitelist.json）。
+
+    与 src/paths.user_lexicon_path() 保持同一口径：源码态用仓库 assets/，
+    打包态用用户可写目录（安装到 Program Files 后 assets 为只读）。
+    """
+    try:
+        import paths as _paths
+        return _paths.user_lexicon_path()
+    except Exception:  # pragma: no cover - 仅防御性降级
+        return os.path.join(_assets_dir(), "lexicons", "user_whitelist.json")
+
+
+def load_user_whitelist(path: Optional[str] = None) -> List[str]:
+    """读取「医生标注为误报」的学习词表。
+
+    2026-09-30 修复：该文件过去只被已删除的 src/rules_typo.py（旧引擎栈）读取，
+    活引擎（src/engine/）完全不认，导致「误报 → 补白名单 → 不再报」的闭环
+    在生产引擎上空转。现在由 load_rules_config 统一并入 r19_user_whitelist 键，
+    供 R19 作为抑制集使用，使闭环端到端生效。
+    """
+    p = path or user_whitelist_path()
+    try:
+        with open(p, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return []   # 文件不存在/损坏属正常状态（首次运行无用户词条）
+    if not isinstance(data, list):
+        return []
+    return sorted({w for w in data if isinstance(w, str) and w.strip()})
 
 
 # 结构化报告模板默认规范（可在 rules_config.json 的 template 字段覆盖）
@@ -126,8 +178,12 @@ def load_rules_config(path: str = RULES_CONFIG_PATH) -> dict:
             cfg["typos"] = _merged
         else:
             cfg.setdefault("typos", dict(TYPO_MAP_DEFAULT))
+        # 反馈闭环学习词表并入 R19 抑制集（2026-09-30）——见 load_user_whitelist 注释。
+        # 该键为派生值，save_rules_config 落盘时会剔除，不污染用户配置文件。
+        cfg["r19_user_whitelist"] = load_user_whitelist()
         return cfg
     except Exception:
+        defaults["r19_user_whitelist"] = load_user_whitelist()
         return defaults
 
 
@@ -137,10 +193,13 @@ def save_rules_config(cfg: dict, path: str = RULES_CONFIG_PATH) -> None:
     # schema_version 缺省补齐：调用方传入旧结构（如前端回传历史配置）时也保证
     # 落盘文件带版本标记，下次加载可判断年代。
     cfg.setdefault("schema_version", RULES_CONFIG_SCHEMA_VERSION)
+    # 派生键不落盘（2026-09-30）：r19_user_whitelist 由 load_rules_config 从
+    # user_whitelist.json 现算，写进 rules_config.json 会形成第二份真相源。
+    payload = {k: v for k, v in cfg.items() if k != "r19_user_whitelist"}
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(cfg, fh, ensure_ascii=False, indent=2)
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
 
 

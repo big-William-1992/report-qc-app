@@ -8,6 +8,7 @@ app.bundle.js 整体 SyntaxError → SPA 白屏。tools/rebuild_bundle.py 的正
 直到用 node 才发现。这里把「真解析」补进测试，杜绝再次带病发布。
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,31 @@ import pytest
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _MODULES = os.path.join(_ROOT, "web", "static", "js", "modules")
 _BUNDLE = os.path.join(_ROOT, "web", "static", "js", "app.bundle.js")
+_INDEX = os.path.join(_ROOT, "web", "static", "index.html")
 _NODE = shutil.which("node")
+
+
+def _bundle_text() -> str:
+    with open(_BUNDLE, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_index_loads_bundle_as_classic_script():
+    """index.html 必须用经典脚本方式加载 bundle（file:// 下 ES 模块会被 CORS 拦）。"""
+    html = open(_INDEX, encoding="utf-8").read()
+    assert "js/app.bundle.js" in html, "index.html 未加载 app.bundle.js"
+    for m in re.finditer(r"<script[^>]*src=[\"']js/app\.bundle\.js[^>]*>", html):
+        assert 'type="module"' not in m.group(0), (
+            "app.bundle.js 被当成 ES 模块加载——file:// 下会被 CORS 拦截")
+
+
+def test_bundle_has_no_top_level_import_export():
+    """经典脚本里 import/export 是语法错误（本次事故的直接原因）。"""
+    bad = re.findall(r"^(?:import|export)\s.*$", _bundle_text(), re.M)
+    assert not bad, (
+        "app.bundle.js 含顶层 import/export，浏览器会 SyntaxError 导致整个前端不执行：\n"
+        + "\n".join(bad[:5])
+        + "\n修复：python3 tools/rebuild_bundle.py")
 
 
 def _node_check(path):

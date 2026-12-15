@@ -4,6 +4,10 @@
 # git archive 不会 smudge LFS，更新包里也会是指针，用户装完 OCR 即坏。
 # 三个 onnx 合计约 24MB，直接入库。adapters/saves 的 safetensors 保持 LFS：
 # 它们 export-ignore 不进归档，CI 也不需要真内容。
+#
+# 2026-09-30 决定（与上一条同一结论，保留事故记录）：OCR 模型曾是 LFS 指针文本，
+# PyInstaller 把指针当模型打进 exe，装机后「屏幕区域 OCR」静默失效。
+# 打包校验另有按字节数核对的阻断式断言（见 .github/workflows/build-windows.yml）。
 *.db filter=lfs diff=lfs merge=lfs -text
 *.zip filter=lfs diff=lfs merge=lfs -text
 # 统一换行（Windows 构建环境友好）
@@ -11,6 +15,13 @@
 *.js text eol=lf
 *.json text eol=lf
 *.md text eol=lf
+# 2026-10-01：Shell 脚本也强制 LF。此前 .sh 无规则 → Windows 检出为 CRLF，
+# 而 `bash -n scripts/check_all.sh` 会因 CR 报语法错误
+# （tests/test_repo_hygiene.py 在 Windows build 阶段实测失败，
+#  错误信息里可见 "\x00s\x00t\x00r\x00o\x00>" 这类 UTF-16 噪声）。
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
 # Windows 批处理必须 CRLF（LF 会导致 cmd 解析异常/标签跳转错乱）
 *.bat text eol=crlf
 *.safetensors filter=lfs diff=lfs merge=lfs -text

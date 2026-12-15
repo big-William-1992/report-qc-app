@@ -16,6 +16,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install CJK fonts (needed by OCR rendering tests)
+        # 2026-10-01：ubuntu-latest 默认**不装中文字体**。tests/test_ocr_optimize.py
+        # 需要渲染中文样本再喂给 OCR，缺字体时 PIL 退回位图字体 → 中文变乱码 →
+        # 假失败（Build Windows #172 就是这个原因卡住的）。
+        # 该用例已改为「无字体则 skip」，但那样 CI 就**失去真实 OCR 覆盖**，
+        # 所以这里显式装上字体，让用例真的跑起来（而不是长期被跳过）。
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+          fc-list :lang=zh | head -5 || true
       - name: Install dependencies + pytest
         run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt pytest
       - name: Install CJK font (OCR 渲染测试需要)
@@ -24,7 +34,9 @@ jobs:
         # test_ocr_optimize 渲染豆腐块直接失败（2026-12-15 实测）。
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Run unit tests (pytest 全量)
-        run: python -m pytest -q -x
+        # 不再用 -x：首例失败就中断会让后面的用例完全不可见，
+        # 排查时反而要多跑几轮。CI 仍以整体退出码判定成败。
+        run: python -m pytest -q
         env:
           PYTHONUTF8: "1"
   # ---- E2E（Playwright）闸：2026-12 新增 ----
@@ -76,6 +88,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Fetch 离线 OCR 模型（防御性：onnx 已改为普通文件入库）
+        # 2026-09-30 说明：*.onnx 曾以 Git LFS 指针入库，而 actions/checkout 默认
+        # lfs:false 只取到 131~133 字节的指针文本 → PyInstaller 把指针当模型打进
+        # exe，装机后 OCR 静默失效（旧校验只数文件名，所以"看起来正常"）。
+        # 现在 .gitattributes 已把 *.onnx 移出 LFS，克隆/构建**无需 git-lfs** 即可
+        # 拿到真实模型；本步骤保留作兜底：万一将来有人又把 onnx 标回 LFS，这里
+        # 仍能拉到真实内容（没有匹配对象时不下载任何东西，无副作用）。
+        # 真正的防线是下面 Verify bundle 里**按字节数**核对的阻断式断言。
+        shell: bash
+        run: |
+          git lfs pull --include="assets/ocr_models/*.onnx" || true
+          echo "--- OCR 模型实际大小（应为 2432880 / 10690752 / 585532）---"
+          ls -l assets/ocr_models/
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
         with:
@@ -116,15 +142,26 @@ jobs:
           python -m pip install pip-audit
           python -m pip_audit -r requirements.txt --desc
 
-      - name: 单元测试闸（pytest tests/，2026-08-18 新增；2026-08-23 恢复阻断）
-        # 2026-08-23：本机基线全绿，恢复为阻断闸
-        # （此前 continue-on-error 只是临时降级，坏代码曾一路流到 Release）。
+      - name: 单元测试闸（pytest tests/）
+        # 2026-08-23：本机基线全绿，恢复为阻断闸（此前 continue-on-error 只是临时降级，
+        #            坏代码曾一路流到 Release）。
         # 2026-08-25：输出落盘并在失败时上传 artifact，便于无 admin 权限时诊断。
-        # 2026-10：修正 pytest 路径 —— 仓库没有 test/ 目录，写成 test/ tests/ 会让
-        # pytest 以退出码 4 恒红。
+        # 2026-10-01：**修掉一个长期潜伏的阻断失败**——本步骤原先跑
+        #            `pytest test/ tests/`，而 `test/` 早在 2026-09-04（5aebb58）
+        #            已并入 `tests/`，目录本身不入库（本地只剩 .pytest_cache）。
+        #            CI checkout 后 `test/` 不存在 → pytest 直接
+        #            `ERROR: file or directory not found: test/` 退出码 4，
+        #            build 阶段秒挂（Build Windows #172 实测 exit=4）。
+        #            之所以一直没暴露：main 长期未推送，CI 从未跑到这里。
+        #            现只用 `tests/`，并加存在性自检防止再次指错目录。
         shell: bash
         run: |
           python -m pip install pytest
+          if [ ! -d tests ]; then
+            echo "::error::tests/ 目录不存在，测试闸无法执行（工作目录异常）"
+            ls -la
+            exit 1
+          fi
           set +e
           python -m pytest tests/ -q --tb=short > pytest_output.txt 2>&1
           rc=$?
@@ -175,6 +212,23 @@ jobs:
       - name: Build exe (PyInstaller)
         run: python -m PyInstaller build/report_qc.spec --noconfirm --clean
 
+      - name: Attach LICENSE / NOTICE / DISCLAIMER to bundle (BLOCKING)
+        # 2026-09-30：许可改为 PolyForm Noncommercial 1.0.0 后，其 "Notices" 章节
+        # 要求**任何分发者随副本提供**许可条款（或其 URL）与 `Required Notice:` 行。
+        # 绿色版 zip 与安装包都从 dist/报告质控软件/ 取文件（Compress-Archive 与
+        # setup.iss 的 [Files] 均以该目录为源），所以在这里放一份即可覆盖两个产物。
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="dist/报告质控软件"
+          test -d "$D" || { echo "::error::缺少 $D（PyInstaller 产物路径变了？）"; exit 1; }
+          cp LICENSE "$D/LICENSE"
+          cp NOTICE.md "$D/NOTICE.md"
+          cp docs/DISCLAIMER.md "$D/免责声明.md"
+          echo "--- 已附随许可文件 ---"
+          ls -l "$D/LICENSE" "$D/NOTICE.md" "$D/免责声明.md"
+          grep -q "Required Notice:" "$D/NOTICE.md" || { echo "::error::NOTICE.md 缺少 Required Notice 行"; exit 1; }
+
       # ---- 代码签名（Authenticode）：仅当仓库配置了 WINDOWS_CODESIGN_PFX 才执行 ----
       # 未配置时跳过，现有「未签名构建」行为不变（SmartScreen 会警告，但不阻断）。
       # 注意：secrets 不允许出现在 steps.if（GitHub 官方 Context availability 表），
@@ -213,12 +267,13 @@ jobs:
           if-no-files-found: warn
 
       - name: Verify bundle (OCR 模型 + web 前端 + server 后端)
-        # 非阻断：确认关键资源真的打进了 dist（防止「假成功」）。
-        # 失败只告警，不影响已上传的 exe 产物与 Release 发布。
+        # 阻断式校验（2026-09-30 由「非阻断告警」改为阻断）：关键资源没打进 dist
+        # 就不许发 Release。历史教训：continue-on-error 让「下载即崩」的坏包流出。
+        # OCR 模型现在按**字节数**核对——只数文件名会放过 Git LFS 指针文件。
         shell: bash
         env:
           PYTHONUTF8: "1"
-        continue-on-error: true
+        continue-on-error: false
         run: |
           python - <<'PY'
           import os, sys
@@ -241,28 +296,60 @@ jobs:
               print("  opencv headless OK:", metadata.version("opencv-python-headless"))
           else:
               print("  FAIL: no opencv package found"); ok = False
-          # 2) 离线 OCR 模型：源(assets) 与 打包后(dist) 都要核对
+          # 2) 离线 OCR 模型：源(assets) 与 打包后(dist) 都按**字节数**核对。
+          #    只判断文件名存在是无效校验——Git LFS 指针文件（131~133B 文本）
+          #    也能通过，而它进 exe 后 OCR 直接失效（2026-09-30 修复的盲区）。
+          EXPECTED_ONNX = {
+              "ch_PP-OCRv3_det_infer.onnx": 2432880,
+              "ch_PP-OCRv3_rec_infer.onnx": 10690752,
+              "ch_ppocr_mobile_v2.0_cls_infer.onnx": 585532,
+          }
+          def check_ocr_models(label, d):
+              bad = []
+              for name, size in EXPECTED_ONNX.items():
+                  p = os.path.join(d, name)
+                  if not os.path.exists(p):
+                      print(f"  {label} MISSING: {name}"); bad.append(name); continue
+                  actual = os.path.getsize(p)
+                  if actual != size:
+                      hint = "（这是 Git LFS 指针文本，不是模型权重！）" if actual < 1024 else ""
+                      print(f"  {label} SIZE MISMATCH: {name} 期望 {size} 实际 {actual}{hint}")
+                      bad.append(name)
+              return bad
           src_dir = os.path.join("assets", "ocr_models")
-          src_files = sorted(os.listdir(src_dir)) if os.path.isdir(src_dir) else []
-          print("  SRC assets/ocr_models:", src_files)
-          if not src_files:
-              print("  SRC OCR models MISSING (checkout 未拉到 onnx?)"); ok = False
-          dist_onnx = []
+          if os.path.isdir(src_dir):
+              print("  SRC assets/ocr_models:", sorted(os.listdir(src_dir)))
+          else:
+              print("  SRC assets/ocr_models 目录不存在"); ok = False
+          src_bad = check_ocr_models("SRC", src_dir) if os.path.isdir(src_dir) else list(EXPECTED_ONNX)
+          if src_bad:
+              print("  SRC OCR 模型不可用（检查 checkout 是否拉到 LFS）"); ok = False
+          dist_dirs = []
           if os.path.isdir("dist"):
               for root, dirs, files in os.walk("dist"):
                   if os.path.basename(root) == "ocr_models":
-                      dist_onnx = sorted(f for f in files if f.endswith(".onnx"))
-          print("  DIST ocr_models onnx found:", dist_onnx)
-          if len(dist_onnx) < 3:
+                      dist_dirs.append(root)
+          if not dist_dirs:
               print("  DIST OCR models MISSING (PyInstaller 未打包 assets/ocr_models)"); ok = False
-          else:
-              print("  OCR models bundled OK")
+          dist_bad = []
+          for d in dist_dirs:
+              dist_bad += check_ocr_models(f"DIST[{d}]", d)
+          if dist_bad:
+              ok = False
+          if dist_dirs and not src_bad and not dist_bad:
+              print("  OCR models bundled OK (字节数已核对)")
           # 3) 前端 SPA 与后端必须打进 dist
           dist_index = []
           dist_server_main = []
           if os.path.isdir("dist"):
               for root, dirs, files in os.walk("dist"):
-                  if os.path.basename(files) == "index.html" and os.path.basename(os.path.dirname(root)) == "static":
+                  # 2026-10-01 修复：原先写 `os.path.basename(files) == "index.html"`，
+                  # 而 os.walk 的 `files` 是 **list** → 每次必然抛
+                  # `TypeError: expected str, bytes or os.PathLike object, not list`，
+                  # 使本校验步骤**在 Windows build 上必然崩**（走到第 68 行即退出），
+                  # 前端/后端是否打进 dist 实际上**从未被校验过**。
+                  # 正确写法是成员判断：`"index.html" in files`。
+                  if "index.html" in files and os.path.basename(root) == "static":
                       dist_index.append(os.path.join(root, "index.html"))
                   if "server" in dirs and os.path.exists(os.path.join(root, "server", "main.py")):
                       dist_server_main.append(os.path.join(root, "server", "main.py"))
@@ -602,6 +689,30 @@ jobs:
             cat DIAG.md 2>/dev/null || echo "(无诊断信息)"
           } > RELEASE_BODY.md
 
+      - name: Generate checksums (.sha256) for release assets
+        # 2026-09-30 修复（供应链）：src/auto_updater.py 的 _verify_download_sha256()
+        # 会去取「<下载URL>.sha256」（Windows 便携包 = report-qc-portable.zip.sha256），
+        # 但本工作流此前**从不生成**该文件 → 客户端永远走「无校验文件：跳过（宽容）」
+        # 分支，2026-08-18 那次"防供应链投毒"加固实际等于没生效。
+        # 这里为每个发布产物生成同名 .sha256 并一起发布（客户端只取前 64 位 hex）。
+        # 注：Ed25519 的 .sig 校验代码同样已就绪，但需要仓库 Secret 里的私钥，
+        #     当前未配置；配置后可在此追加 openssl pkeyutl -sign 生成 .sig。
+        shell: bash
+        run: |
+          set -euo pipefail
+          IFS=',' read -ra arr <<< "${RELEASE_FILES}"
+          extra=""
+          for f in "${arr[@]}"; do
+            [ -f "$f" ] || continue
+            sha256sum "$f" | awk '{print $1}' > "$f.sha256"
+            echo "  $f.sha256 <- $(cat "$f.sha256")"
+            extra="$extra,$f.sha256"
+          done
+          if [ -z "$extra" ]; then
+            echo "::error::未生成任何 .sha256（发布产物缺失？）"; exit 1
+          fi
+          echo "RELEASE_FILES=${RELEASE_FILES}${extra}" >> "$GITHUB_ENV"
+
       - name: Publish latest Release
         uses: softprops/action-gh-release@v3
         with:
@@ -693,11 +804,12 @@ jobs:
               except Exception as e:
                   print(f"  probe {i + 1}: {type(e).__name__}: {e}")
 
-          # 2026-10-01 修复（main bf88912 移植）：**先跑质控冒烟，再终止进程**。
+          # 2026-10-01 修复：**先跑质控冒烟，再终止进程**。
           # 原顺序是先 terminate/kill 再探测 /qc/check，等于向一个**已经死掉的
           # 进程**发请求 → 必然 `URLError: [WinError 10061] 目标计算机积极拒绝`，
-          # 于是这个「引擎完整性」冒烟**从来没可能通过**（health 明明 OK，
-          # QC 却报"引擎不可用"，属误导性结论）。
+          # 于是这个「引擎完整性」冒烟**从来没可能通过**（Build Windows #174 实测：
+          # health 明明 OK，QC 却报"引擎不可用"，属误导性结论）。
+          # 真正原因不是 engine 子模块缺失，而是进程已被自己杀掉。
           if not ok:
               print("::error::exe 启动后后端未就绪（依赖缺失/崩溃/端口未监听）")
               # 失败也要收尾，避免残留进程占端口影响后续排障

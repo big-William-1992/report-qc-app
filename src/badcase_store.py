@@ -47,17 +47,44 @@ def _db_path(path: Optional[str] = None) -> str:
         return os.path.join(user_data_dir(), _DB_NAME)
 
 
+def init_db(path: str = None) -> None:
+    """建表（幂等）。record/stats/list_recent 也会自动确保建表，见 _ensure。"""
+    _ensure(path)
+
+
+# 已确保建表的库（按绝对路径缓存）。2026-09-30 修复：此前只有显式调用 init_db()
+# 才会建表，而 server/main.py 的启动流程**从未调用**它 —— 于是生产环境
+# POST /api/v1/feedback 必然抛 "no such table: feedback"，被端点吞成
+# 「反馈暂存失败（不影响质控结果）」，医生反馈全部丢失且无人知晓。
+# 现在改为「用前自愈」：任何写入/读取入口都会先确保表存在。
+_ENSURED: set = set()
+
+
+def _ensure(path: Optional[str] = None) -> str:
+    """确保 feedback 表存在（幂等）。返回库文件路径。"""
+    p = _db_path(path)
+    key = os.path.abspath(p)
+    if key in _ENSURED and os.path.exists(p):
+        return p
+    d = os.path.dirname(p)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    c = sqlite3.connect(p, timeout=30)
+    try:
+        c.executescript(_SCHEMA)
+        c.commit()
+    finally:
+        c.close()
+    _ENSURED.add(key)
+    return p
+
+
 def _conn(path: Optional[str] = None) -> sqlite3.Connection:
-    c = sqlite3.connect(_db_path(path), timeout=30)
+    c = sqlite3.connect(_ensure(path), timeout=30)
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA busy_timeout=30000")
     c.row_factory = sqlite3.Row
     return c
-
-
-def init_db(path: str = None) -> None:
-    with _conn(path) as c:
-        c.executescript(_SCHEMA)
 
 
 _VALID_TYPES = {"false_positive", "missed", "wrong_type", "other"}
@@ -97,12 +124,26 @@ def record(data: Dict[str, Any], path: str = None) -> int:
 
 
 def list_recent(limit: int = 100, feedback_type: Optional[str] = None,
-                path: str = None) -> List[dict]:
+                path: str = None, user_id: Optional[str] = None,
+                restrict_user: bool = False) -> List[dict]:
+    """列出反馈记录。
+
+    `user_id` 用于数据隔离（2026-09-30 安全修复）：`restrict_user=True` 时
+    只返回该 user_id 的记录 —— 供 `/api/v1/feedback/export` 给普通医生用，
+    避免任意登录用户下载**全院医生**的反馈原文（含完整 report 正文）。
+    默认 `restrict_user=False` 保持原有行为（精调管线/管理员需全量）。
+    """
     q = "SELECT * FROM feedback"
     args: list = []
+    where: list = []
     if feedback_type:
-        q += " WHERE feedback_type=?"
+        where.append("feedback_type=?")
         args.append(feedback_type)
+    if restrict_user:
+        where.append("user_id=?")
+        args.append(user_id or "")
+    if where:
+        q += " WHERE " + " AND ".join(where)
     q += " ORDER BY id DESC LIMIT ?"
     args.append(int(limit))
     with _conn(path) as c:
