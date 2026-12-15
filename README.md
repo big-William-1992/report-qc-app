@@ -45,9 +45,10 @@
 | [docs/LICENSE_OPTIONS.md](docs/LICENSE_OPTIONS.md) | **许可模式选择（D2）**：MIT 与订阅制的冲突事实、后果、4 个选项与建议 |
 | [docs/DISCLAIMER.md](docs/DISCLAIMER.md) | 免责声明与合规说明（与 README 口径一致） |
 | [docs/COMPLIANCE_GAP_ANALYSIS.md](docs/COMPLIANCE_GAP_ANALYSIS.md) | 合规差距分析——法规清单、定性判定、等保逐控制点、PHI 分级、里程碑 |
+| [docs/COMPLIANCE.md](docs/COMPLIANCE.md) | **等保与合规说明（交给院方安全科）**——保留期清理、自动锁定、责任到人、数据不出口、审计、备份、签名更新的逐条口径 |
 | [docs/CLINICAL_VALIDATION_PLAN.md](docs/CLINICAL_VALIDATION_PLAN.md) | 临床验证方案——双人盲法+仲裁、样本量、统计方法、图表清单 |
 | [docs/EVAL_SET_GUIDE.md](docs/EVAL_SET_GUIDE.md) | 语义评测集标注与打分指南（研究 A/B 分开，拒收银标） |
-| [docs/DELIVERY_HARDENING.md](docs/DELIVERY_HARDENING.md) | 交付硬化——反代/TLS/服务化/备份灾备/离线签名/上线清单 |
+| [docs/DELIVERY_HARDENING.md](docs/DELIVERY_HARDENING.md) | 交付硬化——反代/TLS/服务化/备份灾备/离线签名/上线清单/**现场排查手册** |
 | [docs/PRICING_AND_PACKAGING.md](docs/PRICING_AND_PACKAGING.md) | 定价与打包建议——分层套餐、价格带、报价单模板、红线话术 |
 | [docs/SERVICE_AND_ORDER_AGREEMENT.md](docs/SERVICE_AND_ORDER_AGREEMENT.md) | **服务与订购协议（拟稿，待律师定稿）**——纯服务口径（软件免费、只卖服务）+ 待确认清单 |
 | [docs/ORDER_FORM_TEMPLATE.md](docs/ORDER_FORM_TEMPLATE.md) | 服务订购单/报价单模板（附件 A 服务规格表），报价只换表不动法律文本 |

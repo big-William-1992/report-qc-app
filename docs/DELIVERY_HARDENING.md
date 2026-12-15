@@ -1,6 +1,6 @@
 # 星衍放射质控软件 · 院内交付硬化方案
 
-> 适用版本：v4.3.x 系列（仓库 `report_qc_app`）
+> 适用版本：**v4.4.0**（2026-12-15）· 适用版本线 v4.3.x 及以上
 > 交付形态：医院内网自托管。桌面端 Windows exe（pywebview + 本地 FastAPI/uvicorn），
 > 亦可"一台服务器 + 多医生浏览器访问"的多机部署。
 > 本文随附 **可直接复制使用的示例配置**：`deploy/nginx-report-qc.conf`、`deploy/winsw-report-qc.xml`、
@@ -56,14 +56,36 @@
 ### 0.4 已有安全能力（可依赖）
 
 - 令牌鉴权：`server/security.py` 单一实现，HMAC-SHA256 签名、随机持久化密钥；角色 `admin` / `doctor`。
-- 密码：PBKDF2 加盐；登录失败锁定与限流（`QC_RATE_PER_MIN` 默认 60/分钟）。
-- CORS 白名单（**禁止通配 `*`**）；`X-Emp-Id` 本机兜底仅限 `127.0.0.1`/`::1`/`localhost`。
+- 密码：PBKDF2 加盐；密码至少 8 位且需含字母和数字。
+- **登录失败锁定**（`server/deps.py`）：`QC_LOGIN_FAIL_LIMIT=5`（次）/ `QC_LOGIN_FAIL_WINDOW=600`（秒）
+  → 达到即锁 `QC_LOGIN_LOCK_SECONDS=900`（15 分钟）。**解锁登录不计失败次数**（见 §0.4 末条）。
+- **接口限流**（`server/qc_runtime.py`）：`QC_RATE_PER_MIN=60`，按 IP 限的是 `/qc/check` 这类
+  CPU 密集接口，防恶意调用打满 CPU —— 与上面的登录锁定是两套独立机制，别混。
+- CORS 白名单（**禁止通配 `*`**）；`X-Emp-Id` 本机兜底仅限 `127.0.0.1`/`::1`/`localhost`
+  **且必须不带代理转发头**（v4.4.0，`local_trust_allowed()`）。
 - 审计：`audit_log` 表 + 导出端点；登录、改密、角色、科室、规则保存、备份恢复等敏感操作落库。
   （交付说明称覆盖 21 个敏感端点；精确清单以 `server/main.py` 的 `log_audit(...)` 调用为准。）
 - 离线授权：Ed25519 激活码 + 机器指纹；试用 90 天，且有多处冗余锚点，删除 `license.dat` 不能重置试用。
-- 错误日志仅本地写入（`QC_ERROR_REPORT_URL` **未实现**，不联网上报）。
+- 错误日志仅本地写入（`QC_ERROR_REPORT_URL` **未实现**，不联网上报；详见 `docs/COMPLIANCE.md`）。
+- 等保三项已上线（v4.4.0）：无操作自动锁定、数据保留期清理、报告医师归属责任到人。
+  功能与验收口径见 `docs/COMPLIANCE.md`。
 
-### 0.5 已知缺口（本方案要补的）
+### 0.5 交付合规清单（给院方安全科 / 测评机构）
+
+| 项 | 位置 | 验收要点 |
+|----|------|----------|
+| 数据不出院 | `src/error_reporter.py` | 拔网可用；模块内无任何网络请求代码 |
+| 无操作自动锁定 | 设置页 → 安全 | 超时锁屏；解锁不计失败次数 |
+| 保留期清理 | 管理端 → 数据保留 | 先 preview 看数字，再 cleanup；空参数被拒 |
+| 责任到人 | 样本/RIS 入库 | `user_id` 服务端解析，客户端不能自定 |
+| 访问控制 | `server/security.py` | 管理端审计页对普通医生 403 |
+| 审计留痕 | `audit_log` 表 | 登录/改密/停用/清理/审核全部落库 |
+| 备份恢复 | `src/backup.py` | 备份 → 删库 → 恢复，数据完整 |
+| 签名升级 | `src/auto_updater.py` | 缺 `.sig`/验签不过 → 删包置 error（fail-closed） |
+
+> 完整逐条说明（含代码路径、约束理由、测试文件）见 **`docs/COMPLIANCE.md`**。
+
+### 0.6 已知缺口（本方案要补的）
 
 | 编号 | 缺口 | 影响 | 对应章节 |
 |------|------|------|----------|
@@ -73,8 +95,75 @@
 | G4 | 无异地/定时备份与恢复演练 | 单点故障无兜底，恢复能力未验证 | §5 |
 | G5 | 无 Windows 服务化官方步骤 | 服务器部署靠人工开着窗口，重启不自恢复 | §4 |
 | G6 | 审计无医务科现成报表 | 合规检查临时拼数据 | §7、§9 |
-| G7 | 离线升级包**无签名**（`.sig`） | 共享盘被篡改可投毒；离线模式仅校验 `.sha256` | §6 |
-| G8 | 反代同机时会命中"本机放行" | **鉴权被绕过**（详见 §2.3） | §2 |
+| G7 | 离线升级包**无签名**（`.sig`） | 共享盘被篡改可投毒；离线模式仅校验 `.sha256` | §6（v4.4.0 已接入 `.sig`，见 §6.4） |
+| G8 | 反代同机时会命中"本机放行" | **鉴权被绕过**（详见 §2.3） | §2（v4.4.0 已闭：`local_trust_allowed()` 要求无 `X-Forwarded-For`/`X-Real-IP`/`Forwarded`） |
+| G10 | 保留期清理无医务科现成节奏 | 何时清、清多少由人肉判断 | 新增功能，建议院方定制度（见 `docs/COMPLIANCE.md` §1） |
+| G11 | 自动锁定时长未与院方确认 | 太短影响使用，太长不满足等保 | 部署前确认（建议 10~15 分钟） |
+| G12 | 同名报告医师不解析 | 统计回落"未归属"，不猜到具体人 | 已知行为，见 `docs/COMPLIANCE.md` §3 |
+
+### 0.7 v4.4.0 已落地的缺口闭环
+
+| 缺口 | 状态 | 说明 |
+|------|------|------|
+| G7 | ✅ 已闭 | CI 产出 Ed25519 `.sig`；在线/离线都验签；fail-closed |
+| G8 | ✅ 已闭 | `local_trust_allowed()` 要求不带 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` |
+| G10 | ✅ 能力已具 | 端点 + 审计留痕齐全；**院方需自定清理节奏**（建议季度） |
+| G11 | ✅ 能力已具 | 默认关闭，可配；建议院方确认后开启 |
+
+---
+
+## 0.8 现场排查手册（半夜电话版）
+
+> 按"用户描述的现象"索引。每条给：先问什么 → 看哪里 → 怎么判断。
+
+### 0.8.1 登录与账号
+
+| 现象 | 先问 | 看哪里 / 怎么判断 |
+|------|------|-------------------|
+| 登录不上，提示工号或密码错误 | 是**这一个医生**还是**所有人**都登不上？ | 单人 → 查 `accounts.db` 该工号是否停用（`accounts.is_disabled`）；全员 → 查服务是否在跑、`QC_API_SECRET` 是否重置 |
+| 登 5 次就锁了 | 正常行为，等 15 分钟 | `QC_LOGIN_FAIL_LIMIT=5` 次 → 锁 `QC_LOGIN_LOCK_SECONDS=900`。**别**去调 `QC_RATE_PER_MIN`，那是接口限流不是登录锁定 |
+| **自动锁定**后解锁连错 5 次没锁 | 正常行为 | 解锁走 `unlock:true`，**故意不计失败次数**（防可用性攻击） |
+| 改密码后其他人全登不上 | 是否动了 `accounts.db`？ | PBKDF2 加盐，重算；查 `_ensure_db_override` 是否污染（测试残留） |
+
+### 0.8.2 服务与网络
+
+| 现象 | 先问 | 看哪里 / 怎么判断 |
+|------|------|-------------------|
+| 页面白屏 | 是浏览器还是桌面壳？ | 桌面壳 → 看 `%LOCALAPPDATA%\星衍放射质控软件\logs\app.log` 首屏；浏览器 → 反代是否还在转发 |
+| 浏览器打开 503 | 服务在跑吗？ | `curl -s http://127.0.0.1:8500/api/v1/health`；通 → 反代问题；不通 → 服务问题 |
+| 端口 8500 被占用 | 是不是开了两个？ | `netstat -ano \| findstr 8500`；结束残留进程或改 `QC_PORT`（同步改反代） |
+| 上传 413 | 报告特别大？ | 反代体积调到 25MB（应用上限 20MB） |
+| **内网任意用户能冒充他人** | 反代是不是与应用同机？ | v4.4.0 已修：本机通道要求**无**代理转发头；老版本升级到 ≥ v4.4.0 |
+
+### 0.8.3 功能与数据
+
+| 现象 | 先问 | 看哪里 / 怎么判断 |
+|------|------|-------------------|
+| 质控没报错但没标出问题 | 用的是本地词库还是 LLM？ | 本地模式只看词表；LLM 未启时 R26 危急值提示降级（`available=false`），属预期 |
+| 某医生看不到自己的样本 | 是**他看不到**还是**别人能看到他的**？ | 前者 → 查样本 `user_id` 是否为该工号；后者 → **跨用户越权**，v4.3.7 已修 `/export/data` 过滤 |
+| 报告医师归属显示"未归属" | 姓名是否在系统里唯一？ | `resolve_emp_id`：同名不猜，返回空串。要么把姓名改成唯一，要么走工号 |
+| 保留期清理点了没反应 | 预览有没有出数字？ | 空参数 `{}` 会被 400 挡（防误清库）；天数需在 1~3650 |
+| 保留期清理"删多了" | 有没有给天数？ | 只删 `ts < cutoff`，不删近期的；清理自身写 `retention_cleanup` 审计 |
+
+### 0.8.4 升级与激活
+
+| 现象 | 先问 | 看哪里 / 怎么判断 |
+|------|------|-------------------|
+| 更新失败 | 是共享盘还是 GitHub？ | 离线：`QC_UPDATE_LOCAL_DIR` 指向的目录里 `.sig` 是否齐全；在线：看 `/update/progress` 的 error |
+| 更新后软件打不开 | 上一版还在吗？ | 安装器等主程序退出后替换；失败不会删旧包（fail-closed） |
+| 激活码输入后提示无效 | 机器指纹是否变了？ | 换主板/网卡/硬盘都会变；浮动授权需清理过期心跳 |
+| 试用突然重置了 | 有人删过 `license.dat` 吗？ | v4.4.0 有多锚点（含注册表 + `.license_trial_anchor`），取**最早**日期，删文件无效 |
+
+### 0.8.5 诊断包与隐私
+
+| 现象 | 先问 | 看哪里 / 怎么判断 |
+|------|------|-------------------|
+| 院方要看错误日志 | 只给日志，别给数据库 | `python src/log_utils.py --dest ~/Desktop`（**默认不含** `feedback.db`） |
+| 院方坚持要反馈正文 | 走隐私审批 | 必须加 `--include-patient-data`，包内附 `README_诊断包.txt` |
+| 院方担心数据外传 | 怎么证明？ | 拔网线；`grep -rE "requests\.|httpx|urllib" src/error_reporter.py` 应为空 |
+| 诊断包里 IP 全是反代 IP | 多机部署正常现象 | uvicorn 需 `--proxy-headers --forwarded-allow-ips`（§2.4） |
+
+---
 | G9 | 单机 SQLite 的并发上限 | 多机/高并发下写锁竞争 | §10 |
 
 ---
@@ -223,14 +312,28 @@ server {
 | `QC_API_SECRET` | 非回环监听**必须**显式设置，否则启动即退出 | 环境变量/`EnvironmentFile`（勿入库） |
 | `QC_CORS_ORIGINS` | 若医生可能用其它 Origin 直连 | 追加 `https://qc.example.hospital.local`；**统一单入口时同源，无需设置** |
 
-> 🔒 **G8 高危（务必处理）**：`server/security.py::require_emp_local` 与 `server/main.py` 的建号引导逻辑
-> 在 `request.client.host ∈ {127.0.0.1, ::1, localhost}` 时接受 `X-Emp-Id` 头、并在"无账号"时放行 `"local"`。
-> 若应用绑 `127.0.0.1` 且反代同机、**又不启用 `--proxy-headers`**，则所有外部请求的 `client.host` 都是 `127.0.0.1`
-> → 等于任何内网用户都能免令牌冒充任意工号。**两种正确姿势任一**：
-> 1. 启用 `--proxy-headers --forwarded-allow-ips=127.0.0.1`（推荐，同时修好审计 IP）；或
-> 2. 让应用监听内网地址（如 `10.0.0.5:8500`），使反代连接源不是回环，从根上避免"本机"判定。
+> 🔒 **G8 高危 —— v4.4.0 已在代码层加固，但仍需运维配合**
 >
-> 建议同时把反代与应用之间的通道限制住（只允许反代 IP 访问应用端口），并保留 `QC_API_SECRET`。
+> **历史问题**：`require_emp_local` 在 `request.client.host ∈ {127.0.0.1, ::1, localhost}` 时接受
+> `X-Emp-Id` 头。若应用绑 `127.0.0.1` 且反代同机、**又不启用 `--proxy-headers`**，则所有外部请求的
+> `client.host` 都是 `127.0.0.1` → 任何内网用户都能免令牌冒充任意工号。
+>
+> **v4.4.0 加固**：`local_trust_allowed()` 现在要求**同时**满足三条才放行
+> （`server/security.py:168`）：
+> 1. `QC_LOCAL_TRUST` 未被设为 `"0"`
+> 2. `client.host` 是回环地址
+> 3. 请求**不带**任何代理转发头（`X-Forwarded-For` / `X-Real-IP` / `Forwarded`）
+>
+> 第 3 条的设计是**单调保守**：代理头只会**关闭**本机通道，永不开启。
+> 反代同机时，外部请求必然带 `X-Forwarded-For` → 本机通道自动失效，冒充路径被堵死。
+> 桌面端自己的本地请求不带代理头，本机免令牌照常可用。
+>
+> **运维仍需做的**（纵深防御，二选一或都做）：
+> 1. 启用 `--proxy-headers --forwarded-allow-ips=127.0.0.1`（推荐，同时修好审计 IP 还原）；
+> 2. 让应用监听内网地址（如 `10.0.0.5:8500`），使反代连接源不是回环。
+>
+> 另：限制反代与应用之间的通道（只允许反代 IP 访问应用端口），并保留 `QC_API_SECRET`。
+> 需要应急彻底关掉本机通道时，设 `QC_LOCAL_TRUST=0`。
 
 ---
 
@@ -398,111 +501,66 @@ sqlite3 "<数据目录>/feedback.db" "VACUUM INTO '/目标/feedback.db'"
 ```text
 \\fileserver\ReportQC\updates\        # ← QC_UPDATE_LOCAL_DIR 指向这里
 ├── latest.zip                        # Windows 更新包（macOS 为 latest.tar.gz）
-├── latest.zip.sha256                 # 已可用：归档 SHA-256（客户端强制校验）
-├── latest.zip.sig                    # 待补齐：Ed25519 对 SHA-256 摘要的签名（base64）
+├── latest.zip.sha256                 # 必需：归档 SHA-256
+├── latest.zip.sig                    # 必需：Ed25519 对 SHA-256 摘要的签名（base64）
 ├── latest.tar.gz                     # macOS 更新包
-├── latest.tar.gz.sha256
-├── latest.tar.gz.sig
+├── latest.tar.gz.sha256              # 必需
+├── latest.tar.gz.sig                 # 必需
 └── RELEASE_NOTES.md                  # 版本说明（可选，便于科室沟通）
 ```
+
+> **`.sha256` / `.sig` 是必需项，不是可选项。** 缺任何一个，客户端按 fail-closed 拒绝安装。
+> 直接从 release 资产下载即可，旁挂文件由流水线自动生成。
 
 应用侧路径定义见 `src/auto_updater.py`：离线模式取 `latest.zip`（Windows）/ `latest.tar.gz`（macOS）。
 
 ### 6.2 现状与缺口
 
-| 能力 | 状态 | 说明 |
+| 能力 | 状态（v4.4.0） | 说明 |
 |------|------|------|
-| `.sha256` | ✅ **已可用** | 2026-09-30 起 CI 为每个产物生成同名 `.sha256`；客户端 `_verify_download_sha256` / 离线 `_verify_local_checksum` 会强制校验 |
-| `.sig`（在线更新） | ⚠️ 代码就绪、**CI 未生成** | `src/auto_updater.py::_verify_update_signature` 已支持 Ed25519 验签；缺 GitHub Secret 里的私钥 |
-| `.sig`（离线更新） | ❌ **未接入** | 离线分支只调用 `_verify_local_checksum`（仅校验 `.sha256`）；`.sig` 的读取走的是在线 URL 分支 |
+| `.sha256` | ✅ 已可用 | CI 为每个产物生成同名 `.sha256`；在线走 `_verify_download_sha256`，离线走 `_verify_local_checksum` |
+| `.sig`（在线更新） | ✅ 已可用 | CI 用 `UPDATE_SIGNING_KEY` 私钥跑 `tools/sign_update.py` 产出 `.sig`；客户端 `_verify_update_signature` 验 Ed25519 |
+| `.sig`（离线更新） | ✅ 已接入 | 离线分支**同时**调 `_verify_local_checksum` + `_verify_local_signature`，与在线同口径 |
+| 缺旁挂文件时 | **fail-closed** | 缺 `.sha256` / `.sig` / 验签不过 → **拒绝安装**。仅内测机可设 `QC_UPDATE_ALLOW_UNSIGNED=1` 放行 |
+| GitHub 动态 tarball | 已弃用 | `latest` 动态接口无法挂旁挂文件，fail-closed 后永远装不上，故改走可签名的 release 资产 |
 
-### 6.3 补齐 `.sig`：GitHub Actions 新增签名步骤
+> **离线部署必须做的**：把 `latest.zip`、`latest.zip.sha256`、`latest.zip.sig` **三个文件一起**
+> 放进 `QC_UPDATE_LOCAL_DIR`。只放 zip 会被拒绝安装——这是有意的，不是 bug。
+> 旁挂文件用 `tools/sign_update.py` 生成（与发布流水线同一套工具，需对应的私钥）。
 
-**第一步：生成密钥对（在离线/受控机器上执行一次，私钥绝不入库）**
+### 6.3 签名是怎么接上的（v4.4.0 已实现，无需再改 CI）
 
-```bash
-openssl genpkey -algorithm ED25519 -out update_signing_key.pem   # 私钥，离线保管
-openssl pkey -in update_signing_key.pem -pubout -out update_public_key.pem   # 公钥，内嵌客户端
-```
+**结论：已接完，本节只是给院内说明"它长什么样"，不需要信息科动手。**
 
-**第二步：把公钥内嵌客户端**：用 `update_public_key.pem` 的内容替换
-`src/auto_updater.py` 中 `_UPDATE_PUBLIC_KEY_PEM` 的占位 PEM（当前为占位公钥，必须替换为与私钥配对的真实公钥）。
+| 环节 | 实现 |
+|------|------|
+| 私钥 | GitHub Secret `UPDATE_SIGNING_KEY`（完整 PEM）。私钥入库即泄，**不要**提交 |
+| 签名 | `publish` job 调 `tools/sign_update.py`，对**归档 SHA-256 的原始 32 字节**做 Ed25519 签名，base64 写入 `<产物>.sig` |
+| 公钥 | 内嵌在 `src/auto_updater.py`（`_UPDATE_PUBLIC_KEY_PEM`），随客户端分发 |
+| 客户端验签 | `pub.verify(base64decode(sig), sha256(archive).digest())` |
+| 未配 Secret 时 | 步骤内判空跳过（**不能**写 `if: secrets.X != ''`——GitHub 会因 secrets 不可用于 `steps.if` 而**整体拒绝整个 workflow，0 个 job**） |
+| 缺 `.sig` 时 | 客户端 **fail-closed**：拒绝安装，不是"宽容跳过" |
 
-**第三步：Secret 管理**
+> ⚠️ **给后来改 CI 的人**：GitHub Actions **不允许**在 `if:` 里引用 `secrets.*`。
+> 写了不会报错提示，而是整个 workflow 被判非法、一个 job 都不跑——极难排查。
+> 正确写法是在 `run:` 脚本里判空后 `exit 0`。
 
-- GitHub 仓库 → **Settings → Secrets and variables → Actions → New repository secret**，
-  名称 `UPDATE_SIGNING_KEY`，值为 `update_signing_key.pem` 的**完整 PEM 文本**（含首尾行）。
-- 高安全要求可用 **Environment secret** 并设置 required reviewers，发布前需人工批准。
-- **私钥绝不入库、绝不写进工作流明文、绝不写进任何日志**；本地私钥文件权限 `600`，最好离线保管。
+**历史文档勘误**：本节此前给过一段 `if: ${{ secrets.UPDATE_SIGNING_KEY != '' }}` 的示例，
+那是错的（正是上述会整体拒绝 workflow 的写法），2026-12-15 已改为实际实现的说明。
 
-**第四步：在 `publish` job 的"Generate checksums"之后追加签名步骤**
+### 6.4 离线部署必须知道的三件事
 
-> 客户端验签口径：`pub.verify(sig, sha256(archive).digest())` —— 即对**归档 SHA-256 摘要的原始 32 字节**做
-> Ed25519 签名，结果 **base64** 写入 `<产物>.sig`。下面的写法与之严格一致。
+1. **三个文件一起拷**：`latest.zip` + `latest.zip.sha256` + `latest.zip.sig`。
+   少任何一个，客户端都会拒绝安装（fail-closed）。
+2. **只放 zip 装不上不是 bug**：这是 v4.4.0 有意收紧的——攻击者控制共享盘时，
+   没有签名就等于可以投毒。
+3. **`.sig` 从哪来**：发布流水线已自动生成并挂在 release 资产上，直接下载即可；
+   若需本地重签，用仓库里的 `tools/sign_update.py --key <私钥> <文件>`。
+   **私钥不在交付物里**，也不应该出现在医院任何一台机器上。
 
-```yaml
-      - name: Sign release assets (.sig, Ed25519)
-        # 未配置 Secret 时跳过（不影响发布，但客户端会退回"无 .sig → 宽容跳过"）
-        if: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
-        shell: bash
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          umask 077
-          KEY="$(mktemp)"; trap 'rm -f "$KEY" digest.bin sig.bin' EXIT
-          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$KEY"
-          # 自检：确认私钥可用且与客户端公钥配对（配对校验见下方 verify 步骤）
-          openssl pkey -in "$KEY" -noout || { echo "::error::签名私钥不可用"; exit 1; }
+> **需院内信息科确认**：离线更新目录由谁维护、写权限谁有、分发包是否走院内审批。
 
-          IFS=',' read -ra arr <<< "${RELEASE_FILES}"
-          extra=""
-          for f in "${arr[@]}"; do
-            case "$f" in *.sha256|*.sig) continue;; esac   # 只对发布产物本身签名
-            [ -f "$f" ] || continue
-            # 与客户端一致：对归档 SHA-256 的原始摘要（32 字节）签名
-            openssl dgst -sha256 -binary "$f" > digest.bin
-            openssl pkeyutl -sign -inkey "$KEY" -rawin -in digest.bin -out sig.bin
-            base64 -w0 sig.bin > "$f.sig"
-            echo "  $f.sig <- $(head -c 16 "$f.sig")…"
-            extra="$extra,$f.sig"
-          done
-          [ -n "$extra" ] || { echo "::error::未生成任何 .sig"; exit 1; }
-          echo "RELEASE_FILES=${RELEASE_FILES}${extra}" >> "$GITHUB_ENV"
-```
-
-**第五步（可选但强烈建议）：发布前用公钥自校验**，确保签名与内嵌公钥配对，避免"发了签但客户端验不过"。
-
-```yaml
-      - name: Verify signatures with embedded public key
-        if: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # 从源码提取内嵌公钥，逐一验签（与 auto_updater 的验签逻辑同源）
-          sed -n '/-----BEGIN PUBLIC KEY-----/,/-----END PUBLIC KEY-----/p' src/auto_updater.py > pub.pem
-          IFS=',' read -ra arr <<< "${RELEASE_FILES}"
-          for f in "${arr[@]}"; do
-            case "$f" in *.sig) ;; *) continue;; esac
-            art="${f%.sig}"
-            openssl dgst -sha256 -binary "$art" > digest.bin
-            base64 -d "$f" > sig.bin
-            openssl pkeyutl -verify -pubin -inkey pub.pem -rawin -in digest.bin -sigfile sig.bin \
-              || { echo "::error::$art 签名与内嵌公钥不匹配"; exit 1; }
-          done
-```
-
-**离线包同步**：把 `latest.zip` 与 `latest.zip.sha256`、`latest.zip.sig` **一起**拷到 `QC_UPDATE_LOCAL_DIR`。
-
-### 6.4 补齐离线 `.sig` 校验（应用侧小改，需研发排期）
-
-当前离线分支只校验 `.sha256`。若要离线也验签，把 `_verify_local_checksum(dest, src)` 扩展为同样读取
-`src + ".sig"` 并按 `_UPDATE_PUBLIC_KEY_PEM` 验签（可复用 `_verify_update_signature` 的校验逻辑）。
-**在完成该改造前，离线升级的安全性以 `.sha256` 为准，请务必保证共享目录本身受控**。
-
-> **需院内信息科确认**：离线更新目录由谁维护、写权限谁有、是否要求签名验签后再分发。
-
----
+> **仅内测可用**：`QC_UPDATE_ALLOW_UNSIGNED=1` 会放行无签名包。**生产环境不要设这个变量。**
 
 ## 7. 上线前检查清单
 
@@ -528,6 +586,10 @@ openssl pkey -in update_signing_key.pem -pubout -out update_public_key.pem   # �
 - [ ] 管理员账号数量最小化；医生账号按实名/工号建立
 - [ ] 服务进程使用专用低权限账号，**非** `root`/`SYSTEM`/`Administrator`
 - [ ] 已明确离职/转岗账号的停用流程与责任人
+- [ ] **无操作自动锁定已开启**，时长与科室制度一致（建议 10~15 分钟；默认关闭需人工开）
+- [ ] 已向医生说明「解锁登录输错**不会**锁号」，避免误以为系统坏了
+- [ ] 反代与应用**同机**部署时，已确认升级到 **≥ v4.4.0**（否则 `X-Emp-Id` 本机放行可被内网冒充，
+      详见 §2.3 / §0.5 G8）；开启 `--proxy-headers` 后该通道自动关闭
 
 ### 7.4 备份可用性验证
 - [ ] `deploy/backup.sh` 已按院内路径改好并可成功执行一次
@@ -551,12 +613,18 @@ openssl pkey -in update_signing_key.pem -pubout -out update_public_key.pem   # �
 - [ ] 数据盘剩余空间 ≥ 30%，并配置阈值告警
 - [ ] 日志、备份、更新缓存目录有保留策略（备份 GFS、日志轮转）
 - [ ] 已确认 `qc.db` 增长预期与磁盘容量规划
+- [ ] **保留天数已与医务科/病案室确认**（报告样本与审计日志各自多少天），写入院内制度
+- [ ] 已跑过一次 `/admin/retention/preview` 记下基线数字（**不要**在生产上直接点 cleanup 试）
+- [ ] 已明确谁有权执行保留期清理（管理员），以及清理后到哪里查 `retention_cleanup` 审计
 
 ### 7.8 隐私告知与院内审批
 - [ ] 已向科室提供隐私告知/数据使用说明（仓库 `PRIVACY_POLICY.md`）
 - [ ] 系统部署方案已通过院内信息科/安全评审（**需确认**是否需等保备案）
 - [ ] 备份含报告正文的事实已告知，并落实加密与访问控制
 - [ ] 数据出网行为已确认：错误日志**仅本地**写入、不上报
+- [ ] 已将 `docs/COMPLIANCE.md` 交安全科/测评机构过目（逐条含代码路径与验收方法）
+- [ ] 报告医师归属已确认：RIS/PACS 入库带 `report_doctor`，同名不猜（会显示"未归属"）
+- [ ] 备份库文件权限已核实为 `600`（同机其他账号读不到 `qc.db`）
 
 ### 7.9 回滚方案
 - [ ] 已保存上一版本安装包与升级前的 `qc.db` 备份
@@ -606,7 +674,12 @@ openssl pkey -in update_signing_key.pem -pubout -out update_public_key.pem   # �
 | 每周 | 授权状态 | `/api/v1/admin/license/status` | 未过期、座位未超 |
 | 每周 | 审计导出归档 | `/api/v1/admin/audit-logs/export?format=csv` | 可导出、条数合理、IP 为真实客户端 |
 | 每周 | 日志错误 | 日志目录（§0.3） | 无持续报错 |
+| 每周 | **登录失败/锁定审计** | 审计日志筛 `login_failed` / `login_locked` / `unlock_failed` / `login_disabled` | 无异常集中爆发；停用账号不再尝试登录 |
+| 每周 | **归属是否对齐** | 抽 10 条样本看 `user_id` | 是真实工号，不是空串/他人工号 |
 | 每月 | 离线副本 | 检查异地介质 | 副本存在且可读 |
+| 每月 | **磁盘增长 vs 保留期** | `/admin/retention/preview?samples_days=<院方天数>` | 待删条数在预期内；不点 cleanup 只看数字 |
+| 每季 | **保留期清理**（院方定节奏） | `/admin/retention/cleanup`（**先 preview**） | 清理后审计里有一条 `retention_cleanup`，删除数=预览数 |
+| 每季 | **自动锁定时长复核** | 设置页 → 无操作自动锁定 | 与院方制度一致（建议 10~15 分钟） |
 
 ### 9.2 常见故障定位
 
