@@ -18,6 +18,11 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies + pytest
         run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt pytest
+      - name: Install CJK font (OCR 渲染测试需要)
+        # ubuntu runner 镜像只带 fonts-noto-color-emoji，没有任何 CJK 字体。
+        # 没有它：test_ocr_fix 模块级跳过（低对比 OCR 覆盖悄悄消失）、
+        # test_ocr_optimize 渲染豆腐块直接失败（2026-12-15 实测）。
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Run unit tests (pytest 全量)
         run: python -m pytest -q -x
         env:

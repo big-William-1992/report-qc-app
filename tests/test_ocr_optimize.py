@@ -10,23 +10,29 @@ import sys
 
 
 from PIL import Image, ImageDraw, ImageFont
+import pytest
 import ocr_provider
 import engine
+
+# 跨平台中文字体回退链（与 test_ocr_fix.py 对齐）。
+# GitHub ubuntu runner 镜像只有 fonts-noto-color-emoji，无任何 CJK 字体
+# （2026-12-15 实测）——不装 fonts-noto-cjk 时这里找不到字体，
+# PIL 默认字体把中文画成豆腐块，OCR 读出 "8888888548" 之类的乱码。
+FONT_CANDIDATES = (
+    "/System/Library/Fonts/STHeiti Light.ttc",          # macOS
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",       # macOS
+    "C:/Windows/Fonts/msyh.ttc",                        # Windows 微软雅黑
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",  # Linux（fonts-noto-cjk）
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",     # Linux（备选）
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",   # Linux（备选）
+)
+FONT = next((p for p in FONT_CANDIDATES if os.path.isfile(p)), None)
 
 
 def _render(lines, size=(420, 160)):
     img = Image.new("RGB", size, "white")
     d = ImageDraw.Draw(img)
-    font = None
-    for fp in ("/System/Library/Fonts/STHeiti Light.ttc",
-               "/System/Library/Fonts/Hiragino Sans GB.ttc",
-               "C:/Windows/Fonts/msyh.ttc"):
-        if os.path.isfile(fp):
-            try:
-                font = ImageFont.truetype(fp, 26)
-                break
-            except Exception:
-                pass
+    font = ImageFont.truetype(FONT, 26) if FONT else None
     y = 12
     for ln in lines:
         d.text((14, y), ln, fill="black", font=font)
@@ -46,6 +52,8 @@ def test_change_detection():
 
 
 def test_ocr_with_confidence():
+    if FONT is None:
+        pytest.skip("无 CJK 字体，无法渲染中文测试图（CI 需安装 fonts-noto-cjk）")
     ok, reason = ocr_provider.availability()
     assert ok, f"OCR 不可用：{reason}"
     img = _render(["姓名：张伟", "性别：男 年龄：54岁", "检查部位：胸部CT"])
