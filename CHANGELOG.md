@@ -23,6 +23,7 @@
 - **版本号**：`4.3.6` → `4.4.0`
 
 ### 修复 (Fixed)
+- **R19 反馈闭环整体失效**：`RuleEngine.run_with_feedback()` 负责把 R19 告警沉淀进待审核队列，但 server 两条质控通路（`qc_runtime._run_qc` / `deps._run_qc`）都只调 `eng.run()` —— 反馈管道从未真正跑过，审核页长期是空壳。现统一走 `engine.run_engine()`。**此前本地测试因 `data/feedback/` 有历史残留而假绿，干净 checkout 才会暴露**
 - **前端确认框静默失效**：补回缺失的 `#confirmModal` 结构，修复全站 confirm 弹窗不弹出
 - **SPA 白屏 / 启动闸门丢失**：bundle 真解析门禁 + `6c12dfc` 修复
 - **R19 危急值误报**：跨白名单词边界豁免
@@ -38,6 +39,7 @@
 - **ubuntu CJK 字体**：OCR 渲染测试补字体链并装 `fonts-noto-cjk`
 - **Windows 构建闸**：重绑释放旧引擎、`_fresh_db` 删 WAL 退化清表、`PYTHONUTF8` 统一 UTF-8
 - **`.coveragerc` 修复**：`exclude_lines` 正则括号未转义导致覆盖率报告生成失败
+- **PR 上可跑打包/装机测试**：`build-windows.yml` 原先只有 `push:main` 触发，PR 阶段跑不到 `build` / `launch-test`（打包问题只能合并后才发现）。补 `pull_request:main`，并把 `publish`（会删线上 latest release）/ `test-update` 用 `if: github.event_name != 'pull_request'` 挡在 PR 之外
 
 ---
 
