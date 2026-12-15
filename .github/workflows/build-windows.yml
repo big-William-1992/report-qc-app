@@ -707,8 +707,12 @@ jobs:
         # 但本工作流此前**从不生成**该文件 → 客户端永远走「无校验文件：跳过（宽容）」
         # 分支，2026-08-18 那次"防供应链投毒"加固实际等于没生效。
         # 这里为每个发布产物生成同名 .sha256 并一起发布（客户端只取前 64 位 hex）。
-        # 注：Ed25519 的 .sig 校验代码同样已就绪，但需要仓库 Secret 里的私钥，
-        #     当前未配置；配置后可在此追加 openssl pkeyutl -sign 生成 .sig。
+        #
+        # 2026-12-15：跳过已经是旁挂文件的 .sha256 / .sig。
+        # 之前不跳过，结果发布了 latest.tar.gz.sha256.sha256、latest.tar.gz.sig.sha256
+        # 这类冗余文件（见 release latest 的资产列表）。客户端不会去取它们，
+        # 纯粹是发布物里的噪音，还会让院方问"这几个是什么"。
+        # Ed25519 的 .sig 由上面的 "Build & sign update archives" 步骤产出。
         shell: bash
         run: |
           set -euo pipefail
@@ -716,6 +720,7 @@ jobs:
           extra=""
           for f in "${arr[@]}"; do
             [ -f "$f" ] || continue
+            case "$f" in *.sha256|*.sig) continue;; esac   # 旁挂文件不再套一层校验和
             sha256sum "$f" | awk '{print $1}' > "$f.sha256"
             echo "  $f.sha256 <- $(cat "$f.sha256")"
             extra="$extra,$f.sha256"
