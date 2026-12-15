@@ -2,10 +2,19 @@
 #   （checkout v5 / setup-python v6 / upload-download-artifact v5 / gh-release v3）
 name: Build Windows (exe + installer)
 
-# 触发：手动点一下 / 推到 main
+# 触发：手动点一下 / 推到 main / PR 到 main
+#
+# 2026-12-15：加 pull_request —— 之前只有 push:main，导致「PR 上根本跑不了
+# 打包和装机测试」，只能在合并后才发现问题（等于把 CI 当验尸用）。
+# unit-tests / e2e / build / launch-test 四个 job 不需要任何 secret，PR 上跑得动。
+# publish（会删旧 release 并发布）与 test-update（消费刚发布的 release）
+# 用 `if: github.event_name != 'pull_request'` 挡在 PR 之外 —— 绝不能因为
+# 有人开个 PR 就把线上 latest release 覆盖掉。
 on:
   workflow_dispatch:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
 
 jobs:
@@ -587,6 +596,9 @@ jobs:
   # e2e 失败也追不回来；现在 publish 需要 launch-test 全绿才放行。
   publish:
     needs: [launch-test]
+    # 绝不在 PR 上发布：本 job 第一步就 "Delete old latest release"，
+    # 让任意 PR 触发等于把线上发布物冲掉。PR 只验构建，发布留给 main。
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -865,6 +877,8 @@ jobs:
   # 重排后发布发生在 launch-test 通过之后，这里必须排在发布之后才有东西可测。
   test-update:
     needs: publish
+    # 消费的是 publish 刚发出去的 release，PR 上没有发布可测。
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - name: Checkout
