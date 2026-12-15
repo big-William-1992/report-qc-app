@@ -263,7 +263,7 @@ if ok:
 | `image_signature` | `(img) -> tuple` | 64×64 灰度指纹 | 帧间快速比较 |
 | `signature_changed` | `(sig_a, sig_b, tolerance, pixel_diff) -> bool` | 是否实质变化 | 区域没变就不重跑 OCR，省 CPU |
 
-> 关键常量：`MIN_SCORE=0.55`（置信度阈值）、`PIXEL_DIFF=8` / `CHANGE_TOLERANCE=0.002`（变化检测）、`SMALL_REGION_H=96`（矮条小字放大阈值）。
+> 关键常量：`MIN_SCORE=0.55`（置信度阈值）、`PIXEL_DIFF=8` / `CHANGE_TOLERANCE=0.001`（变化检测，2026-12-15 由 0.002 下调以覆盖跨字体单字段下限 0.17%）、`SMALL_REGION_H=96`（矮条小字放大阈值）。
 
 ---
 

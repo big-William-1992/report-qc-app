@@ -125,7 +125,9 @@ class TestChangeDetection(unittest.TestCase):
         self.assertTrue(O.signature_changed(a, b))
 
     def test_single_field_change_triggers(self):
-        # 仅换检查部位（临床 R6 关键）：新参数（64×64/pd8/tol0.002）也应触发
+        # 仅换检查部位（临床 R6 关键）：新参数（64×64/pd8/tol0.001）也应触发。
+        # tol=0.001 是跨字体下限：CI 的 Noto CJK JP 渲染此用例只有 7px
+        # （0.17%），0.002（需 ≥9px）在 Linux 上必挂（2026-12-15 实测）。
         # 高对比白字渲染：避免低对比下不同字体的抗锯齿差异淹没单字变化信号
         a = O.image_signature(render_pacs(seed=1, name="张伟", site="胸部 CT", fg=(255, 255, 255)))
         b = O.image_signature(render_pacs(seed=1, name="张伟", site="腹部 CT", fg=(255, 255, 255)))
