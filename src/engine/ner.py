@@ -60,14 +60,17 @@ class ChineseRadiologyNER:
                                     self._section_of(sections, s), canon))
                 matched.append((s, e))
 
-        combined = [(w, "laterality", c) for w, c in LATERALITY.items()] + \
-                   [(w, "anatomy", c) for w, c in ANATOMY_SYNONYMS.items()]
+        # 侧别 + 解剖同义词 + 性别专属器官统一按词长降序最长匹配（2026-12-13 合并）。
+        # 此前性别器官在侧别之后单独无序匹配，短侧别词『双』会先占用区间，
+        # 使『双附件』『双侧附件』等长词被重叠判定跳过 → 男性报告写『双附件』漏报 R1。
+        # 合并后长词优先：『双附件』先于『双』，『附件区』先于『双』。
+        # gender_organ 的 canonical 承载性别（male/female），与 anatomy 的解剖码语义不同，
+        # 下游 R1/R21 按 label 区分处理。
+        combined = ([(w, "laterality", c) for w, c in LATERALITY.items()]
+                    + [(w, "anatomy", c) for w, c in ANATOMY_SYNONYMS.items()]
+                    + [(w, "gender_organ", g) for w, g in GENDER_ORGANS.items()])
         for word, label, canon in sorted(combined, key=lambda kv: -len(kv[0])):
             _add(word, label, canon)
-        for word, gender in GENDER_ORGANS.items():
-            for m in re.finditer(re.escape(word), text):
-                ents.append(Entity(word, "gender_organ", m.start(), m.end(),
-                                    self._section_of(sections, m.start()), gender))
         for m in re.finditer(r"(\d+(?:\.\d+)?)\s*([A-Za-z°][A-Za-z°/0-9]*|\u00b0)", text):
             unit = m.group(2).lower()
             # 2026-08-18 修复：① 单位首字符不允许 /（血压『120/80mmHg』不再被

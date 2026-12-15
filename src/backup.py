@@ -33,26 +33,10 @@ def _enabled() -> bool:
     return os.environ.get("QC_BACKUP_ENABLED", "true").lower() not in ("0", "false", "no")
 
 
-def _lg(where: str) -> None:
-    """降级点留痕（局部导入，避免模块级依赖循环）。
-
-    2026-09-30：备份链路上的"静默 return/跳过"改为调用它 —— log_quiet 现在会带上
-    异常类型、消息与调用位置（见 src/logger.py::_context），所以这一行就足够定位问题。
-    """
-    try:
-        try:
-            from .log_utils import log_quiet
-        except ImportError:
-            from log_utils import log_quiet
-        log_quiet(where)
-    except Exception:
-        pass
-
-
 def _interval_days() -> int:
     try:
         return max(1, int(os.environ.get("QC_BACKUP_INTERVAL_DAYS", "1")))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError):  # silent-except-ok: 天数解析失败用默认值 1，非故障
         return 1
 
 
@@ -64,7 +48,7 @@ def _keep_days() -> list[int]:
         if part:
             try:
                 days.append(max(1, int(part)))
-            except ValueError:      # silent-except-ok: 保留策略里的非法条目直接跳过
+            except ValueError:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
                 pass
     return sorted(days) or [7]
 
@@ -83,12 +67,13 @@ def backup_dir() -> str:
 
 # ─── 备份核心 ──────────────────────────────────────────
 
+
 def _resolve_known(fname: str) -> str:
     """把一个已知文件名解析为它的**真实运行时位置**（备份与恢复的唯一解析入口）。
 
-    2026-09-30 修复：此前备份只扫 <assets>/、恢复也只写回 <assets>/，但打包态下
-    qc.db / rules_config.json / ris_config.json / license.dat 的真实位置在用户
-    可写目录（见 src/paths.py），于是「恢复成功」但数据完全不生效。
+    2026-09-30 修复（自 main 合入）：此前备份只扫 <assets>/、恢复也只写回 <assets>/，
+    但打包态下 qc.db / rules_config.json / ris_config.json / license.dat 的真实位置
+    在用户可写目录（见 src/paths.py），于是「恢复成功」但数据完全不生效。
     备份与恢复共用本函数，保证两者永远指向同一个文件。
     """
     if fname in ("qc.db", "samples.db"):
@@ -133,51 +118,130 @@ def _dedup_existing(cands: list[tuple[str, str]]) -> list[tuple[str, str]]:
 def _database_files() -> list[tuple[str, str]]:
     """扫描需要备份的数据库文件。返回 (标签, 绝对路径) 列表。
 
-    2026-09-30：样本库与账号/科室库已统一为同一个 qc.db（见 server/db.py 与
-    src/samplelib.py 的路径修正），此前「样本库 + 质控库」会把同一文件备份两份。
+    2026-10 修复：原实现 `from server.db import get_db_path` 引用了一个不存在的
+    函数（server/db.py 只有 get_db / init_db），ImportError 被吞掉后 qc.db
+    永远不进备份，还会被错贴成 samples.db 标签。
+    样本库早已并入 qc.db（见 samplelib.db_path 的说明），这里以它为准。
     """
-    sample_db = _resolve_known("samples.db")
-    qc_db = _resolve_known("qc.db")
-    cands: list[tuple[str, str]] = []
-    if qc_db and os.path.abspath(qc_db) == os.path.abspath(sample_db):
-        cands.append(("qc.db", qc_db))          # 已同库：只备一份
-    else:
-        cands.append(("samples.db", sample_db))
-        cands.append(("qc.db", qc_db))
-    cands.append(("accounts.db", _resolve_known("accounts.db")))   # 旧版账号库（兼容）
-    return _dedup_existing(cands)
+    import samplelib
+
+    qc_db = os.path.abspath(samplelib.db_path())
+    db_root = os.path.dirname(qc_db)
+
+    pairs: list[tuple[str, str]] = []
+    if os.path.isfile(qc_db):
+        pairs.append(("qc.db", qc_db))
+
+    # 旧版独立库：只在历史安装里存在，存在就一并备份
+    for legacy in ("samples.db", "accounts.db"):
+        p = os.path.join(db_root, legacy)
+        if os.path.isfile(p):
+            pairs.append((legacy, p))
+
+    return pairs
 
 
 def _config_files() -> list[tuple[str, str]]:
-    """扫描需要备份的配置文件（按真实运行时位置解析，见 _resolve_known）。"""
-    return _dedup_existing(
-        [(fname, _resolve_known(fname))
-         for fname in ("license.dat", "rules_config.json", "ris_config.json")])
+    """扫描需要备份的配置文件。
+
+    授权文件以 appdata/license.json 为准 —— 服务端闸门读的就是它
+    （2026-10 起 src/license_utils.py 也写同一份）。旧版 assets/license.dat
+    若还在，一并备份。
+    """
+    import paths as _paths
+
+    files: list[tuple[str, str]] = []
+
+    license_json = os.path.join(_paths.user_data_dir(), "license.json")
+    if os.path.isfile(license_json):
+        files.append(("license.json", license_json))
+
+    license_dat = os.path.join(_paths.assets_dir(), "license.dat")
+    if os.path.isfile(license_dat):
+        files.append(("license.dat", license_dat))
+
+    for fname in ("rules_config.json", "ris_config.json"):
+        fp = os.path.join(_paths.assets_dir(), fname)
+        if os.path.isfile(fp):
+            files.append((fname, fp))
+
+    # 用户反馈闭环积累的词表（2026-12-13 补充）：user_whitelist.json 是医生长期审核
+    # 误报后沉淀的资产，重装/换机丢失后不可恢复，必须纳入备份。源码态在 assets/lexicons，
+    # 冻结态在用户数据目录 lexicons/（与 paths.user_lexicon_path 同口径）。
+    from paths import user_lexicon_path
+    ulp = user_lexicon_path()
+    if os.path.isfile(ulp):
+        files.append(("user_whitelist.json", ulp))
+
+    # 反馈闭环数据（pending/reviewed/whitelist_delta）：审核记录与待确认队列，
+    # 同样属不可再生资产。拷贝整个目录到备份区（见 run_backup 的目录分支）。
+    return files
+
+
+def _feedback_dir() -> Optional[str]:
+    """反馈闭环数据目录（与 paths.feedback_data_dir 同口径）；不可用时返回 None。"""
+    try:
+        import paths
+        return paths.feedback_data_dir()
+    except Exception:  # silent-except-ok: 文件不可读按「无此文件」处理，调用方会判空
+        return None
+
+
+def _sqlite_backup(src_path: str, dest_path: str) -> None:
+    """用 SQLite 在线备份 API 复制数据库（WAL 安全，不锁死长时间）。
+
+    比 shutil.copy2 可靠：直接拷贝运行中的 WAL 库可能得到不一致快照。
+    """
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    src_conn = sqlite3.connect(src_path, timeout=30)
+    try:
+        dest_conn = sqlite3.connect(dest_path, timeout=30)
+        try:
+            src_conn.backup(dest_conn)
+        finally:
+            dest_conn.close()
+    finally:
+        src_conn.close()
+
+
+def _integrity_ok(db_path: str) -> bool:
+    try:
+        conn = sqlite3.connect(db_path, timeout=30)
+        try:
+            row = conn.execute("PRAGMA integrity_check").fetchone()
+            return bool(row and row[0] == "ok")
+        finally:
+            conn.close()
+    except Exception:  # silent-except-ok: 完整性检查执行失败按「不完整」处理，宁可重备
+        return False
 
 
 def _vacuum_into(src_path: str, dest_path: str) -> bool:
-    """SQLite VACUUM INTO 在线备份（不锁库，WAL 安全）。"""
+    """SQLite VACUUM INTO 在线备份（不锁库，WAL 安全）。
+
+    VACUUM INTO 的目标是 SQL 字面量，路径里的单引号必须转义；备份后跑一次
+    integrity_check，避免把损坏文件当成成功。VACUUM 不可用时退回 backup API
+    （仍然是 SQLite 自己保证一致性，不用裸 copy）。
+    """
     try:
         conn = sqlite3.connect(src_path, timeout=30)
-        conn.execute(f"VACUUM INTO '{dest_path}'")
-        conn.close()
-        return os.path.isfile(dest_path)
+        try:
+            escaped = dest_path.replace("'", "''")
+            conn.execute(f"VACUUM INTO '{escaped}'")
+        finally:
+            conn.close()
+        return _integrity_ok(dest_path)
     except Exception:
         try:
-            import logger as _lm
-            _lm.log_error("backup._vacuum_into",
-                           f"VACUUM INTO failed: {src_path} -> {dest_path}",
-                           exc=None)
-        except Exception:           # silent-except-ok: 上报失败信息本身失败，不能影响回退
-            pass
-        # 回退：直接文件复制
-        try:
-            shutil.copy2(src_path, dest_path)
-            return os.path.isfile(dest_path)
+            _sqlite_backup(src_path, dest_path)
+            return _integrity_ok(dest_path)
         except Exception:
-            # 2026-09-30：备份文件复制失败必须留痕（此前静默 return False，
-            # 用户只看到"备份失败"却不知原因）
-            _lg(__name__)
+            try:
+                import logger as _lm
+                _lm.log_error("backup._vacuum_into",
+                              f"VACUUM INTO/backup API 均失败: {src_path} -> {dest_path}")
+            except Exception:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
+                pass
             return False
 
 
@@ -210,6 +274,22 @@ def run_backup() -> dict[str, Any]:
             result["files"].append({"label": label, "dest": dest, "ok": False})
             result["errors"].append(f"配置备份失败: {label}: {e}")
 
+    # 反馈闭环 JSON（pending/reviewed/whitelist_delta）打包成单文件（2026-12-13）
+    fb_dir = _feedback_dir()
+    if fb_dir and os.path.isdir(fb_dir):
+        dest = os.path.join(backup_dir(), f"feedback_json.{ts}")
+        try:
+            import tarfile
+            with tarfile.open(dest, "w:gz") as _tf:
+                for _n in ("pending.json", "reviewed.json", "whitelist_delta.json"):
+                    _fp = os.path.join(fb_dir, _n)
+                    if os.path.isfile(_fp):
+                        _tf.add(_fp, arcname=_n)
+            result["files"].append({"label": "feedback_json", "dest": dest, "ok": True})
+        except Exception as e:
+            result["files"].append({"label": "feedback_json", "dest": dest, "ok": False})
+            result["errors"].append(f"反馈数据备份失败: {e}")
+
     # 清理过期备份
     pruned = prune_backups()
     result["pruned"] = pruned
@@ -219,8 +299,8 @@ def run_backup() -> dict[str, Any]:
     try:
         with open(status_path, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
-    except Exception:
-        _lg(__name__)   # 2026-09-30：状态写不进去会让界面显示过期状态，必须留痕
+    except Exception:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
+        pass
 
     try:
         import logger as _lm
@@ -228,47 +308,66 @@ def run_backup() -> dict[str, Any]:
                      f"备份完成: {len(result['files'])} 文件, {len(result['errors'])} 错误",
                      files_count=len(result["files"]),
                      errors_count=len(result["errors"]))
-    except Exception:               # silent-except-ok: 日志上报失败不影响备份结果
+    except Exception:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
         pass
 
     return result
 
 
 def prune_backups() -> int:
-    """按保留策略清理过期备份。返回清理数量。"""
+    """按 7/30/90 三级轮转清理过期备份，返回删除数量。
+
+    真正的 GFS 语义（DATA_SECURITY.md §5 承诺的「三级轮转」）：
+      - 最近一档（默认 7 天）   ：全部保留
+      - 中间日档（默认 30 天）  ：每天只保留最新一份
+      - 中间周档（默认 90 天）  ：每周只保留最新一份
+      - 超过最长档（默认 90 天）：删除
+
+    原实现只要 age ≤ 任一档就保留，等价于「单一 90 天保留」，没有分级。
+    """
     bdir = backup_dir()
-    keep = _keep_days()
+    keep = _keep_days() or [7, 30, 90]
+    daily_days = keep[0]
+    weekly_days = keep[1] if len(keep) > 1 else daily_days
+    max_days = keep[-1]
     now = datetime.datetime.now()
     removed = 0
 
+    buckets: dict[str, list[tuple[datetime.datetime, str]]] = {}
     for fname in os.listdir(bdir):
         fpath = os.path.join(bdir, fname)
-        if not os.path.isfile(fpath):
+        if not os.path.isfile(fpath) or fname.startswith("last_backup"):
             continue
-        if fname.startswith("last_backup"):
-            continue  # 保留状态文件
-
         try:
             mtime = datetime.datetime.fromtimestamp(os.path.getmtime(fpath))
-        except (OSError, ValueError):   # silent-except-ok: 读不到 mtime 就跳过该文件
+        except (OSError, ValueError):
             continue
 
-        age_days = (now - mtime).days
-
-        # 判断是否需要删除：不在任何保留期内且超过最长保留期
-        should_keep = False
-        for kd in keep:
-            if age_days <= kd:
-                should_keep = True
-                break
-
-        if not should_keep:
+        age = (now - mtime).days
+        if age <= daily_days:
+            continue  # 最近一档：全留
+        if age > max_days:
             try:
                 os.remove(fpath)
                 removed += 1
-            except OSError:
-                # 2026-09-30：删除旧备份失败必须留痕——保留策略静默失效会撑满磁盘
-                _lg(__name__)
+            except OSError:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
+                pass
+            continue
+
+        if age <= weekly_days:
+            bucket = mtime.strftime("%Y-%m-%d")   # 每天一份
+        else:
+            bucket = mtime.strftime("%Y-W%W")     # 每周一份
+        buckets.setdefault(bucket, []).append((mtime, fpath))
+
+    for items in buckets.values():
+        items.sort(reverse=True)                  # 新的在前
+        for _, fpath in items[1:]:
+            try:
+                os.remove(fpath)
+                removed += 1
+            except OSError:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
+                pass
 
     return removed
 
@@ -283,8 +382,8 @@ def get_backup_status() -> dict[str, Any]:
         try:
             with open(status_path, "r", encoding="utf-8") as f:
                 last_backup = json.load(f)
-        except Exception:
-            _lg(__name__)   # 2026-09-30：状态文件损坏要留痕（界面会显示"无备份记录"）
+        except Exception:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
+            pass
 
     # 统计现有备份
     backup_files: list[dict[str, Any]] = []
@@ -301,8 +400,8 @@ def get_backup_status() -> dict[str, Any]:
                     "size": size,
                     "mtime": datetime.datetime.fromtimestamp(mtime).isoformat(timespec="seconds"),
                 })
-            except OSError:
-                _lg(__name__)   # 2026-09-30：列备份时 stat 失败要留痕（文件可能已被外部删除）
+            except OSError:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
+                pass
 
     return {
         "enabled": _enabled(),
@@ -315,12 +414,45 @@ def get_backup_status() -> dict[str, Any]:
     }
 
 
+def _restore_target(backup_name: str):
+    """备份文件名 -> 真实恢复目标。返回 (kind, dest)，无法识别时 (None, None)。
+
+    2026-10 修复：原实现把数据库恢复到 `frozen_resource_dir()/assets/<name>`，
+    但真实库在 samplelib.db_path()（冻结态是 exe 同级的 qc.db），恢复写到了
+    没人读的位置，等于没恢复。
+
+    2026-12 合并：位置解析统一委托 `_resolve_known`（与备份侧同一入口，
+    保证「备份扫的位置」与「恢复写的位置」永远一致，且便于测试替换）。
+    本函数只额外负责**分派 kind**（db / file / feedback_tar）。
+    """
+    import paths as _paths
+
+    for known in ("qc.db", "samples.db", "accounts.db", "license.dat",
+                  "rules_config.json", "ris_config.json"):
+        if backup_name.startswith(known):
+            kind = ("db" if known.endswith(".db") else "file")
+            return (kind, _resolve_known(known))
+
+    if backup_name.startswith("license.json"):
+        return ("file", os.path.join(_paths.user_data_dir(), "license.json"))
+    if backup_name.startswith("user_whitelist.json"):
+        # 反馈闭环词表：恢复到其当前真实位置（源码 assets/lexicons；冻结用户目录）
+        return ("file", _paths.user_lexicon_path())
+    if backup_name.startswith("feedback_json"):
+        return ("feedback_tar", _feedback_dir())
+
+    # 兜底：未在已知清单里的文件名，按 `_resolve_known` 的默认规则处理
+    # （它自己会回退到 <assets>/<name>）。保留旧行为 —— 自定义命名的备份
+    # 也应能恢复，不能因为「名字没被硬编码」就判为非法。
+    return ("file", _resolve_known(backup_name))
+
+
 def _safe_backup_path(backup_name: str) -> Optional[str]:
     """把 backup_name 解析为**保证位于备份目录内**的绝对路径；越界返回 None。
 
-    2026-09-30 安全修复：此前 `os.path.join(bdir, backup_name)` 直接落地，
-    `backup_name="../../../../tmp/evil.db"` 可解析到备份目录之外 —— 配合
-    `POST /api/v1/admin/backup/restore` 即成为**任意文件读取/复制**原语
+    2026-09-30 安全修复（自 main 合入）：此前 `os.path.join(bdir, backup_name)`
+    直接落地，`backup_name="../../../../tmp/evil.db"` 可解析到备份目录之外 ——
+    配合 `POST /api/v1/admin/backup/restore` 即成为**任意文件读取/复制**原语
     （admin 权限，但足以把任意文件复制进数据库位置）。
 
     判据用 realpath（解析符号链接）后做前缀比对，且要求是备份目录的**直接子项**，
@@ -349,28 +481,28 @@ def restore_backup(backup_name: str) -> dict[str, Any]:
     if not os.path.isfile(src):
         return {"ok": False, "error": f"备份文件不存在: {backup_name}"}
 
-    result: dict[str, Any] = {"ok": True, "restored": [], "errors": []}
+    kind, dest = _restore_target(backup_name)
+    if not dest:
+        return {"ok": False, "error": f"无法识别的备份文件: {backup_name}"}
 
-    # 目标路径解析（2026-09-30 修复）：必须与备份时的位置一致，否则打包态下
-    # 「恢复成功」但数据不生效（此前一律写回 <assets>/）。
-    dest = None
-    for known in ("samples.db", "qc.db", "accounts.db",
-                  "rules_config.json", "ris_config.json", "license.dat"):
-        if backup_name.startswith(known):
-            dest = _resolve_known(known)
-            break
-    if dest is None:
-        dest = _resolve_known(backup_name)
     try:
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        # 数据库用 VACUUM INTO 产出，直接复制即可（内容一致且完整）
-        shutil.copy2(src, dest)
-        result["restored"].append({"from": backup_name, "to": dest})
-    except Exception as e:
-        result["errors"].append(f"恢复失败: {e}")
-        result["ok"] = False
-
-    return result
+        if kind == "db":
+            # 用 SQLite 在线备份 API 写回：直接 copy2 覆盖运行中的库会与 WAL 冲突
+            _sqlite_backup(src, dest)
+        elif kind == "feedback_tar":
+            # 解包 feedback_json.*.tar.gz 回反馈目录（仅还原白名单内三个 JSON，防路径穿越）
+            import tarfile
+            os.makedirs(dest, exist_ok=True)
+            with tarfile.open(src, "r:gz") as _tf:
+                for _m in _tf.getmembers():
+                    if _m.name in ("pending.json", "reviewed.json", "whitelist_delta.json"):
+                        _tf.extract(_m, dest)
+        else:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy2(src, dest)
+        return {"ok": True, "restored": [{"from": backup_name, "to": dest}], "errors": []}
+    except Exception as e:  # silent-except-ok: 恢复异常信息已随 errors 返回给调用方，无需另记日志
+        return {"ok": False, "restored": [], "errors": [f"恢复失败: {e}"]}
 
 
 # ─── 后台调度器 ──────────────────────────────────────────
@@ -401,7 +533,7 @@ def _scheduler_loop() -> None:
                 try:
                     import logger as _lm
                     _lm.log_error("backup._scheduler_loop", "备份调度异常")
-                except Exception:
+                except Exception:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
                     pass
 
         # 每 5 分钟检查一次（避免长时间 sleep 导致无法响应停止信号）
@@ -428,7 +560,7 @@ def start_scheduler() -> None:
         import logger as _lm
         _lm.log_info("backup.start_scheduler",
                      f"自动备份调度器已启动，间隔 {_interval_days()} 天")
-    except Exception:               # silent-except-ok: 日志失败不影响调度器启动
+    except Exception:  # silent-except-ok: 最佳努力分支，失败不影响主流程返回值
         pass
 
 

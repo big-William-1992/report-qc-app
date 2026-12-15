@@ -41,6 +41,7 @@ from .rules_consistency import ConsistencyRulesMixin
 from .rules_size import SizeRulesMixin
 from .rules_sentence import SentenceRulesMixin
 from .rules_template import TemplateRulesMixin
+from .rules_critical import CriticalRulesMixin
 
 class _KG:
     def expected_gender_for_organ(self, organ: str) -> Optional[str]:
@@ -65,10 +66,53 @@ class _KG:
         return None
 
 
+# ----------------------------- 反馈沉淀（R19 闭环） -----------------------------
+
+def collect_feedback(findings, text: str, meta: dict) -> None:
+    """把 R19 告警沉淀进待审核队列（`data/feedback/pending.json`）。
+
+    2026-12-15：此前只有 `RuleEngine.run_with_feedback()` 做这件事，而 **server
+    的两条质控通路（`qc_runtime._run_qc` / `deps._run_qc`）都只调 `eng.run()`** ——
+    反馈管道整体是死的（pending.json 只在测试/手工调用时才长），
+    审核页因此长期为空壳。现抽成模块级函数，由 `run_engine()` 统一调用，
+    不再依赖"记得调 run_with_feedback"这种口头约定。
+
+    只收集 R19：R8 是已确认的确定性错字，无需再审；其余规则产出为事实性矛盾，
+    不属于「词表可学习」范畴。**收集失败绝不影响质控主流程。**
+    """
+    try:
+        from feedback_collector import collect as _fb_collect
+        _fb_collect(findings, text, context={
+            "modality": (meta or {}).get("modality", ""),
+            "applied_site": (meta or {}).get("applied_site", ""),
+            "gender": (meta or {}).get("gender", ""),
+            "user_id": (meta or {}).get("user_id", ""),
+        })
+    except Exception:  # silent-except-ok: 反馈收集是可选旁路，缺依赖时降级不影响质控判定
+        pass
+
+
+def run_engine(eng, text: str, meta: dict):
+    """**引擎的唯一质控入口**（server 侧请一律走这里）。
+
+    - `RuleEngine`：走 `run_with_feedback`，顺带沉淀 R19 反馈；
+    - 其它引擎（如 `LLMEngine`）：没有反馈能力，退化为 `run`。
+
+    之所以不直接让调用方判断 `hasattr(eng, "run_with_feedback")`：那样每个调用点
+    都要重复一遍同样的判断，迟早有人写成 `eng.run()` 而反馈再次静默失效
+    （这正是 2026-12-15 CI 抓到的那个 bug）。
+    """
+    runner = getattr(eng, "run_with_feedback", None)
+    if callable(runner):
+        return runner(text, meta)
+    return eng.run(text, meta)
+
+
 # ----------------------------- 评分与统计 -----------------------------
 
 class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
-                 SizeRulesMixin, SentenceRulesMixin, TemplateRulesMixin):
+                 SizeRulesMixin, SentenceRulesMixin, TemplateRulesMixin,
+                 CriticalRulesMixin):
     def __init__(self):
         self.kg = _KG()
         self.rules_config = load_rules_config()
@@ -111,6 +155,7 @@ class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
                   + self._r22_lesion_size(text, secs)  # E1 2026-08-18：复用上方 secs，避免重复切分
                   + self._r24_advice_conflict(text)   # R24 建议强度矛盾（2026-08-23 新增）
                   + self._r25_temporal_direction(text)  # R25 时序方向矛盾（2026-08-23 新增）
+                  + self._r26_critical_value(text, secs)  # R26 危急值提示（2026-12-13 新增）
                   + (self._r19_homophone(text)
                      if self.rules_config.get("enable_r19", True) else [])
                   + (self._r16_followup_timeframe(text)
@@ -126,6 +171,19 @@ class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
         # 跨规则去重：同一事实的多规则冗余告警仅保留主规则一条（见 _DEDUP_GROUPS）
         _finds = _dedup_findings(_finds)
         return _finds
+
+    def run_with_feedback(self, text: str, meta: dict) -> List[Finding]:
+        """run() 的包装：额外把 R19 形近/读音告警沉淀到待审核队列
+        （data/feedback/pending.json），供「反馈审核」页人工确认后驱动词表闭环。
+
+        2026-12-13：该逻辑原只存在于已废弃的单文件 src/engine.py，包结构拆分后
+        丢失，导致 pending.json 永不自然增长、审核页形同空壳。迁入包内并为
+        server 两条质控通路（main._run_qc / deps._run_qc）共同调用。
+        仅收集 R19：R8 是用户已确认的确定性错字，无需再审；其余规则产出为
+        事实性矛盾，不属于「词表可学习」范畴。收集失败绝不影响质控主流程。"""
+        findings = self.run(text, meta or {})
+        collect_feedback(findings, text, meta)
+        return findings
 
     def auto_fix(self, text: str, findings: List[Finding]):
         """自动修正：确定性错别字（R8 词典 / R19 读音推导）可安全替换；

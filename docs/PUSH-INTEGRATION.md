@@ -67,6 +67,14 @@
 | `exam_id` | 否 | 检查号/影像号（建议传，便于核对） | `accession_no` |
 | `exam_date` | 否 | 检查日期（ISO：`2026-08-21` 或 `2026-08-21 10:30:00`） | `report_time` |
 | `source` | 否 | 来源标识，默认 `PACS推送` | — |
+| `report_doctor` | 否 | **报告医师**（工号或姓名，用于责任归属） | `report_doctor` / `author` |
+| `reviewer` | 否 | 审核医师（工号或姓名，报告医师解析不出时兜底） | `reviewer` / `audit_doctor` |
+
+**责任归属（2026-12）**：
+- 传了 `report_doctor` / `reviewer` 时，服务端按「工号精确匹配 → 姓名唯一匹配」解析成本系统工号，
+  样本记在该医生名下，「质控看板 → 医生排行」才统计得到；
+- 解析不出（工号不存在、或姓名同名两人无法判断）时**不会臆测**，仍记 `push-api`；
+- 建议直接传工号而非姓名，避免同名歧义。
 
 **字段规则**：
 - `findings_desc` / `diagnosis` 至少传一个，或传 `report_text`。全空返回 `400`。
@@ -198,10 +206,16 @@ SELECT TOP (200) WITH TIES
   diagnosis             AS diagnosis,        -- 影像诊断
   accession_no          AS exam_id,          -- 检查号
   CONVERT(varchar(19), report_time, 120) AS exam_date,  -- 检查时间(ISO)
+  report_doctor         AS report_doctor,    -- 报告医师（工号，用于责任归属）
+  reviewer              AS reviewer,         -- 审核医师（可选）
   report_time           AS wm_ts             -- 水位列（推送器用）
 FROM v_radiology_report
 WHERE report_time > '2026-01-01';            -- 推送器会追加水位条件
 ```
+
+> **RIS 直连（轮询）同名字段**：后台轮询的 SQL 若返回 `report_doctor` / `reviewer` 列，
+> 同样会解析归属；不返回也照常工作（缺列填空串，样本记 `ris-poll`）。
+> 拉取预览表会显示报告医师并标注「已归属 / 未匹配工号」，方便上线前核对工号映射。
 
 Oracle：函数 `TO_CHAR(report_time,'YYYY-MM-DD HH24:MI:SS')` 转 `exam_date`；
 MySQL/PostgreSQL：`DATE_FORMAT` / `to_char` 同理。列名**全部小写**最省事。

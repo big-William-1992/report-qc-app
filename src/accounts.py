@@ -26,12 +26,17 @@ _DB_OVERRIDE: str = ""
 
 
 def _ensure_db_override() -> None:
-    """若设置了 _DB_OVERRIDE，则把 engine 切换到该库（仅切换一次）。"""
-    global _DB_OVERRIDE, SessionLocal
+    """若设置了 _DB_OVERRIDE，则把 engine 切换到该库（仅切换一次）。
+
+    ⚠️ 不要在这里给模块级 `SessionLocal` 赋值。本模块的 `SessionLocal` 是一个
+    **动态代理**（`return db.SessionLocal()`），永远读 server.db 的当前绑定；
+    一旦被替换成某个具体工厂，后续所有切库都不会再反映到本模块 ——
+    表现为「测试 A 切库后，测试 B 建账号/登录莫名其妙失败」。
+    """
+    global _DB_OVERRIDE
     if _DB_OVERRIDE:
         from server import db as _srv
         _srv.set_database_override("sqlite:///" + _DB_OVERRIDE)
-        SessionLocal = _srv.SessionLocal   # 模块级绑定需同步更新
         _DB_OVERRIDE = ""
 
 
@@ -135,6 +140,11 @@ def create_account(emp_id: str, password: str, name: str = "",
     role = (role or "doctor").strip()
     if not emp_id:
         return False, "工号不能为空"
+    # 角色只认 admin / doctor（2026-12 补）。此前不校验，传入 "user" 之类的值会
+    # 原样写库，而 get_role() 的调用方（_scope_user_id 等）按 admin/doctor 分支
+    # 判定 —— 非法角色会一路穿透成「既非管理员也非医生」，权限判定失去依据。
+    if role not in ("admin", "doctor"):
+        return False, f"角色只能是 admin 或 doctor（收到 {role!r}）"
     ok, msg = validate_password_strength(password)
     if not ok:
         return False, msg
@@ -167,6 +177,8 @@ def verify_account(emp_id: str, password: str) -> bool:
         u = s.query(User).filter(User.emp_id == emp_id).first()
         if not u:
             return False
+        if getattr(u, "disabled", False):
+            return False   # 停用账号一律拒绝登录（2026-12-13）
         ok = _verify_password(password or "", u.salt, u.pwd_hash)
         # 旧哈希（100k，无前缀）登录成功 → 自动升级为 600k 版本
         if ok and "$" not in u.pwd_hash:
@@ -189,6 +201,28 @@ def count_accounts() -> int:
     init_db()
     with SessionLocal() as s:
         return s.query(User).count()
+
+
+def resolve_emp_id(value: str) -> str:
+    """把 RIS 里的「报告医师」标识解析成本系统工号（2026-12）。
+
+    RIS 不同厂家给的值不一样：有的直接是工号，有的是姓名字段。先按工号精确匹配，
+    再按姓名匹配（重名时取第一优先级为空的那个，找不到就返回空串）。
+    解析不出时由调用方决定兜底（例如 RIS 轮询写 "ris-poll"），绝不伪造归属。
+    """
+    value = (value or "").strip()
+    if not value:
+        return ""
+    init_db()
+    with SessionLocal() as s:
+        u = s.query(User).filter(User.emp_id == value).first()
+        if u:
+            return u.emp_id
+        # 姓名匹配只接受唯一命中：同名多人时无法判断是谁，宁可返回空串
+        matches = s.query(User).filter(User.name == value).limit(2).all()
+        if len(matches) == 1:
+            return matches[0].emp_id
+    return ""
 
 
 def get_name(emp_id: str) -> str:
@@ -219,6 +253,30 @@ def set_role(emp_id: str, role: str) -> bool:
         if not u:
             return False
         u.role = (role or "doctor").strip()
+        s.commit()
+    return True
+
+
+def is_disabled(emp_id: str) -> bool:
+    """账号是否已停用（不存在视为未停用，交由 verify_account 单独判定存在性）。"""
+    emp_id = (emp_id or "").strip()
+    if not emp_id:
+        return False
+    init_db()
+    with SessionLocal() as s:
+        u = s.query(User).filter(User.emp_id == emp_id).first()
+        return bool(getattr(u, "disabled", False)) if u else False
+
+
+def set_disabled(emp_id: str, disabled: bool) -> bool:
+    """停用/启用账号（2026-12-13）。返回 False 表示账号不存在。"""
+    emp_id = (emp_id or "").strip()
+    init_db()
+    with SessionLocal() as s:
+        u = s.query(User).filter(User.emp_id == emp_id).first()
+        if not u:
+            return False
+        u.disabled = bool(disabled)
         s.commit()
     return True
 
@@ -284,6 +342,7 @@ def list_accounts_full() -> list:
                 "emp_id": u.emp_id,
                 "name": u.name or "",
                 "role": u.role,
+                "disabled": bool(getattr(u, "disabled", False)),
                 "dept_id": u.dept_id,
                 "dept_name": dept.name if dept else "",
                 "created_at": u.created_at.isoformat() if u.created_at else "",

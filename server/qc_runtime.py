@@ -64,7 +64,9 @@ def _reload_engine_rules():
 
 def _run_qc(report: str, meta: dict, auto_fix: bool) -> dict:
     eng = _get_engine()
-    findings = eng.run(report, meta)
+    # 走 engine.run_engine 而不是 eng.run：前者会顺带把 R19 沉进反馈待审队列。
+    # 2026-12-15 之前这里直接调 eng.run，导致反馈管道整体是死的（见 engine_core 注释）。
+    findings = engine.run_engine(eng, report, meta)
     score = engine.score_summary(engine.score(findings))
     data = {
         "findings": [f.__dict__ for f in findings],

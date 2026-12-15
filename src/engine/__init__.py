@@ -33,7 +33,7 @@ _pull_symbols("models", "textsplit", "lexicon_region", "claims",
               "config_store", "ner", "scoring", "meta_extract",
               "rules_meta", "rules_typo", "rules_consistency",
               "rules_size", "rules_sentence", "rules_template",
-              "engine_core")
+              "rules_critical", "engine_core")
 from .engine_core import RuleEngine  # noqa: F401  (显式确保类可见)
 
 # ── 全量符号互补 (2026-08-25) ──────────────────────────────────────────
@@ -45,7 +45,7 @@ import importlib as _il
 _ALL_SUBS = ("models", "textsplit", "lexicon_region", "claims", "config_store",
              "ner", "scoring", "meta_extract", "rules_meta", "rules_typo",
              "rules_consistency", "rules_size", "rules_sentence",
-             "rules_template", "engine_core")
+             "rules_template", "rules_critical", "engine_core")
 
 for _n in _ALL_SUBS:
     _mod = _il.import_module("." + _n, __name__)

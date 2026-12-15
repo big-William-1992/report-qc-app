@@ -40,9 +40,22 @@ if [ "${1:-}" = "sign" ]; then
   : "${APPLE_ID:?sign 模式需设置 APPLE_ID}"
   : "${APPLE_ID_PASSWORD:?sign 模式需设置 APPLE_ID_PASSWORD（专用密码）}"
   : "${APPLE_TEAM_ID:?sign 模式需设置 APPLE_TEAM_ID}"
-  CERT="Developer ID Application: $APPLE_TEAM_ID"
+  # 证书身份必须是完整的 "Developer ID Application: <CN> (TEAMID)"；
+  # 只拼 TeamID 通常匹配不到。优先用 APPLE_SIGN_IDENTITY，否则从钥匙串里按 TeamID 找。
+  CERT="${APPLE_SIGN_IDENTITY:-}"
+  if [ -z "$CERT" ]; then
+    CERT=$(security find-identity -v -p codesigning 2>/dev/null \
+      | sed -n "s/.*\"\(Developer ID Application: .*($APPLE_TEAM_ID)\)\".*/\1/p" | head -1)
+  fi
+  if [ -z "$CERT" ]; then
+    echo "✗ 未找到与 Team ID $APPLE_TEAM_ID 匹配的 Developer ID Application 证书" >&2
+    echo "  可显式指定: APPLE_SIGN_IDENTITY='Developer ID Application: 你的名字 (TEAMID)'" >&2
+    exit 1
+  fi
   echo "▶ codesign (hardened runtime + 时间戳)"
-  codesign --deep --force --options runtime --timestamp -s "$CERT" "$APP"
+  # 不用 --deep：Apple 明确不推荐，且会掩盖未签名的嵌套组件。
+  # 这里对 .app 整体签名；如需签名嵌套 framework，应逐个显式签名。
+  codesign --force --options runtime --timestamp -s "$CERT" "$APP"
 fi
 
 echo "▶ 打包 .dmg"

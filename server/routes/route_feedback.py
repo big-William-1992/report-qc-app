@@ -7,14 +7,22 @@ route_feedback.py — 医生反馈（badcase 回流）（2026-09-30 路由拆分
   GET  /api/v1/feedback/stats   反馈统计
   GET  /api/v1/feedback/export  导出 JSONL（供 tools/export_badcase_training.py 消费）
 
+  GET  /api/v1/feedback/pending 待审核 badcase 列表（2026-12 合入，R19 闭环入口）
+  POST /api/v1/feedback/review  审核单条（y=真错字/n=误报/s=跳过）
+  POST /api/v1/feedback/apply   把已确认误报写入全院共享白名单（dry_run 可预览）
+
 存储为**独立的 feedback.db**（见 src/badcase_store.py），刻意不与 qc.db 同库：
 便于诊断包单独导出与精调管线消费，不要"顺手并库"。
 """
+from typing import Any, Dict
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
 from server.core import _envelope
-from server.security import require_emp_local, require_license_active
+from server.deps import log_audit
+from server.security import (require_admin, require_emp_local,
+                             require_license_active)
 from server.schemas import FeedbackReq
 
 router = APIRouter(tags=["feedback"])
@@ -66,3 +74,45 @@ def feedback_export(limit: int = 1000,
     rows = list_recent(limit=limit, user_id=scope, restrict_user=scope is not None)
     body = "\n".join(_json.dumps(r, ensure_ascii=False) for r in rows)
     return JSONResponse(content=body or "", media_type="application/x-ndjson")
+
+
+@router.get("/api/v1/feedback/pending")
+def feedback_pending(limit: int = 0, emp: str = Depends(require_emp_local)):
+    """待审核 badcase 列表（反馈审核页 R19 闭环入口，2026-12-13 恢复）。
+    源为 feedback_collector.collect() 写入的 pending.json（质控时自动沉淀的误报/漏报）。"""
+    try:
+        from feedback_collector import get_pending
+        return _envelope(True, "OK", get_pending(limit=limit))
+    except Exception:
+        from log_utils import log_quiet; log_quiet(__name__)
+        return _envelope(True, "OK", [])
+
+
+@router.post("/api/v1/feedback/review")
+def feedback_review(req: Dict[str, Any], admin: str = Depends(require_admin)):
+    """审核单条 badcase（y=真错字/n=误报/s=跳过），实时回写白名单/学习错别字（2026-12-13 恢复）。
+    审核会改动全院共享词表，属质控员/管理员职责（2026-12-13 收紧：原 require_emp_local 任意医生可改全局规则）。"""
+    from feedback_collector import review_one
+    item_id = (req or {}).get("item_id", "")
+    verdict = (req or {}).get("verdict", "")
+    note = (req or {}).get("note", "") or ""
+    if verdict not in ("y", "n", "s"):
+        return _envelope(False, "ERR", {}, "审核结论无效（应为 y/n/s）")
+    ok = review_one(item_id, verdict, note)
+    if not ok:
+        return _envelope(False, "ERR", {}, "记录不存在或已审核")
+    log_audit(admin, "feedback_reviewed",
+              {"item_id": item_id, "verdict": verdict}, "")
+    return _envelope(True, "已审核", {"item_id": item_id, "verdict": verdict})
+
+
+@router.post("/api/v1/feedback/apply")
+def feedback_apply(dry_run: bool = True, admin: str = Depends(require_admin)):
+    """把已确认误报词（verdict=n）写入全院共享白名单（2026-12-13 恢复）。dry_run=True 仅预览。
+    写白名单影响所有医生的质控结果，限管理员（与 learn-typo 的 require_admin 口径一致）。"""
+    from feedback_collector import apply_delta
+    added, removed = apply_delta(dry_run=dry_run)
+    if not dry_run:
+        log_audit(admin, "feedback_applied",
+                  {"added": len(added), "removed": len(removed)}, "")
+    return _envelope(True, "OK", {"added": added, "removed": removed})

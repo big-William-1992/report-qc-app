@@ -11,27 +11,47 @@ route_accounts.py — 账号 / 登录 / 科室（2026-09-30 路由拆分 S6a）
   POST /api/v1/accounts/{emp_id}/password  改密码
   POST /api/v1/accounts/{emp_id}/dept      改科室（管理员）
 
+2026-12 合入（等保 / 账号闭环）：
+  POST /api/v1/accounts/register           自助注册（只给 doctor）
+  POST /api/v1/accounts/change-password    自助改密（校验旧密码）
+  POST /api/v1/accounts/logout             退出并清除会话 Cookie
+  POST /api/v1/accounts/{emp_id}/disabled  停用/启用账号（管理员）
+
 依赖全部来自共享层：`server.security`（令牌/鉴权）、`server.deps`（登录限流/审计）、
 `src/accounts.py`（数据层）。**不要在本文件另建令牌或限流实现**。
 """
-from typing import Optional
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import (APIRouter, Depends, Header, HTTPException, Request,
+                     Response)
 
 from server.core import _envelope
 from server.deps import (_clear_login_failures, _login_locked,
                          _record_login_failure, log_audit)
-from server.security import (_emp_from_auth, make_token, require_admin,
-                             require_emp, require_license_active)  # noqa: F401
-from server.schemas import (AccountCreate, DeptReq, LoginReq, PwdReq,
-                            RoleReq)
+from server.security import (COOKIE_NAME, TOKEN_TTL, _emp_from_auth,
+                             make_token, require_admin, require_emp,
+                             require_license_active)  # noqa: F401
+from server.schemas import (AccountCreate, ChangePwdReq, DeptReq, LoginReq,
+                            PwdReq, RegisterReq, RoleReq)
 
 import accounts
 
 router = APIRouter(tags=["accounts"])
 
+
+def _set_auth_cookie(response: Response, token: str) -> None:
+    """把会话令牌写进 httpOnly Cookie（JS 读不到，XSS 无法窃取）。"""
+    response.set_cookie(
+        COOKIE_NAME, token,
+        max_age=TOKEN_TTL,
+        httponly=True,
+        samesite="strict",
+        path="/",
+        secure=False,
+    )
+
 @router.post("/api/v1/accounts")
-def account_create(req: AccountCreate, request: Request,
+def account_create(req: AccountCreate, request: Request, response: Response,
                    authorization: Optional[str] = Header(None),
                    x_emp_id: Optional[str] = Header(None)):
     # 首个账号免鉴权引导（boot）；已存在账号则必须登录后才能创建（防滥用）。
@@ -58,9 +78,50 @@ def account_create(req: AccountCreate, request: Request,
     # 首账号自动 admin 已在 create_account 的 INSERT 事务内原子判定（BEGIN IMMEDIATE），
     # 无需在此二次 count+set_role（旧实现有并发竞态，两个并发首账号可都成 admin）
     token = make_token(req.emp_id)   # 首个账号创建即登录，免去二次登录
+    _set_auth_cookie(response, token)
     return _envelope(True, "OK",
                      {"token": token, "emp_id": req.emp_id, "name": req.name,
                       "role": accounts.get_role(req.emp_id)}, msg)
+
+
+@router.post("/api/v1/accounts/register")
+def account_register(req: RegisterReq, request: Request):
+    """登录页自助注册（2026-12-13 恢复）：始终创建 doctor 角色，绝不授予 admin。
+    仅在系统中已有账号时开放（首账号仍走 /accounts 引导建 admin）。"""
+    _client_ip = request.client.host if request.client else ""
+    if accounts.count_accounts() == 0:
+        return _envelope(False, "ERR", {},
+                         "系统尚未初始化，请先创建首个管理员账号")
+    emp_id = (req.emp_id or "").strip()
+    if accounts.account_exists(emp_id):
+        return _envelope(False, "ERR", {}, f"工号「{emp_id}」已存在")
+    ok, msg = accounts.create_account(emp_id, req.password, req.name, role="doctor")
+    if not ok:
+        return _envelope(False, "ERR", {}, msg)
+    log_audit(emp_id, "account_registered", {"target": emp_id}, _client_ip)
+    return _envelope(True, "OK", {"emp_id": emp_id, "role": "doctor"}, "注册成功，请用新账号登录")
+
+
+@router.post("/api/v1/accounts/change-password")
+def account_change_password(req: ChangePwdReq, request: Request):
+    """登录页自助修改密码（需校验旧密码，2026-12-13 恢复）。"""
+    _client_ip = request.client.host if request.client else ""
+    emp_id = (req.emp_id or "").strip()
+    if _login_locked(emp_id):
+        log_audit(emp_id, "login_locked", {}, _client_ip)
+        return _envelope(False, "ERR", {}, "失败次数过多，请稍后再试")
+    if not accounts.verify_account(emp_id, req.old_password):
+        _record_login_failure(emp_id)
+        log_audit(emp_id, "password_change_failed", {}, _client_ip)
+        return _envelope(False, "ERR", {}, "工号或旧密码错误")
+    if len(req.new_password or "") < 8:
+        return _envelope(False, "ERR", {}, "新密码至少 8 位，且需含字母和数字")
+    ok, msg = accounts.reset_password(emp_id, req.new_password)
+    if not ok:
+        return _envelope(False, "ERR", {}, msg)
+    _clear_login_failures(emp_id)
+    log_audit(emp_id, "password_changed", {}, _client_ip)
+    return _envelope(True, "OK", {}, "密码已修改，请用新密码登录")
 
 
 # 登录失败限速：统一走 server.deps 的 emp_id 内存限流（测试可直接重置 main._LOGIN_FAIL）
@@ -71,24 +132,41 @@ LOGIN_LOCK_SECONDS = _deps_auth._LOGIN_LOCK_DURATION
 
 
 @router.post("/api/v1/accounts/login")
-def account_login(req: LoginReq, request: Request):
+def account_login(req: LoginReq, request: Request, response: Response):
     emp_id = (req.emp_id or "").strip()
     _client_ip = request.client.host if request.client else ""
     if _login_locked(emp_id):
         log_audit(emp_id, "login_locked", {}, _client_ip)
         return _envelope(False, "ERR", {}, "登录失败次数过多，请稍后再试")
+    # 停用账号：先明确提示，不按"密码错误"处理（避免计入失败次数/释放误导信号）
+    if accounts.is_disabled(emp_id):
+        log_audit(emp_id, "login_disabled", {}, _client_ip)
+        return _envelope(False, "ERR", {}, "账号已被停用，请联系管理员")
     if not accounts.verify_account(emp_id, req.password):
+        # 解锁模式（无操作自动锁定后重回工位）：密码错误只提示，不计失败次数。
+        # 否则医生离开 5 分钟后回来手滑一次，会和真正的暴力破解共用一套 15 分钟锁号。
+        if req.unlock:
+            log_audit(emp_id, "unlock_failed", {}, _client_ip)
+            return _envelope(False, "ERR", {}, "工号或密码错误")
         _record_login_failure(emp_id)
         rec = _deps_auth._LOGIN_FAIL.get(emp_id, [0, 0, None])
         log_audit(emp_id, "login_failed", {"attempts": rec[0]}, _client_ip)
         return _envelope(False, "ERR", {}, "工号或密码错误")
     _clear_login_failures(emp_id)
     token = make_token(emp_id)
-    log_audit(emp_id, "login_success", {}, _client_ip)
+    _set_auth_cookie(response, token)
+    log_audit(emp_id, "session_unlocked" if req.unlock else "login_success", {}, _client_ip)
     return _envelope(True, "OK",
                       {"token": token, "emp_id": emp_id,
                        "name": accounts.get_name(emp_id),
                        "role": accounts.get_role(emp_id)})
+
+
+@router.post("/api/v1/accounts/logout")
+def account_logout(response: Response):
+    """退出登录：清除 httpOnly 会话 Cookie。"""
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return _envelope(True, "OK", {})
 
 
 @router.get("/api/v1/accounts/me")
@@ -121,6 +199,22 @@ def account_set_role(request: Request, emp_id: str, req: RoleReq,
     return _envelope(True, "OK", {}, "角色已更新")
 
 
+
+
+@router.post("/api/v1/accounts/{emp_id}/disabled")
+def account_set_disabled(request: Request, emp_id: str, req: Dict[str, Any],
+                         admin: str = Depends(require_admin)):
+    """停用/启用账号（2026-12-13）。req {"disabled": true|false}。管理员不能停用自己。"""
+    _ip = request.client.host if request.client else ""
+    if emp_id == admin:
+        return _envelope(False, "ERR", {}, "不能停用当前登录的管理员账号")
+    disabled = bool((req or {}).get("disabled"))
+    if not accounts.set_disabled(emp_id, disabled):
+        return _envelope(False, "ERR", {}, "账号不存在")
+    log_audit(admin, "account_disabled" if disabled else "account_enabled",
+              {"target": emp_id}, _ip)
+    return _envelope(True, "OK", {"disabled": disabled},
+                     "账号已停用" if disabled else "账号已启用")
 
 
 @router.post("/api/v1/accounts/{emp_id}/password")

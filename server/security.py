@@ -73,6 +73,27 @@ def _require_secret_for_network_host(host: str) -> None:
     )
 
 
+def require_license_active():
+    """授权门服务端强制：试用期结束且未激活时拒绝写操作。
+
+    与前端 gate 同源（license_web.check_trial，读 appdata/license.json）；
+    开发/内测试用期内（trial）放行，过期未激活返回 403。
+    仅用于产生/修改数据的写接口（读接口不拦，登录用户仍可查看历史数据）。
+    2026-08-24 安全加固：license 读取异常时拒绝而非放行（fail-closed）。
+    2026-10：从 main.py 迁到 security.py，供 server/routes/* 复用，
+    避免「PACS 推送通道没有授权门」这类漏挂。
+    """
+    from . import license_web
+
+    try:
+        state, _days = license_web.check_trial(_appdata_dir())
+    except Exception:
+        raise HTTPException(500, "授权验证异常，请检查 license.json 是否完整")
+    if state == "expired":
+        raise HTTPException(403, "试用期已结束，请输入激活码激活后继续使用")
+    return True
+
+
 def make_token(emp_id: str, ttl: int = TOKEN_TTL) -> str:
     exp = int(time.time()) + ttl
     payload = f"{emp_id}.{exp}"
@@ -102,6 +123,23 @@ def _emp_from_auth(authorization: Optional[str]) -> Optional[str]:
     if tok.lower().startswith("bearer "):
         tok = tok[7:]
     return verify_token(tok)
+
+
+# 2026-10 安全审查：会话令牌改走 httpOnly Cookie（前端不再落 localStorage）。
+# Cookie 里的令牌 JS 读不到，XSS 无法把 24h 会话带走；SameSite=Strict 阻断跨站携带。
+# Bearer 仍然保留 —— 测试、脚本与 PACS 推送客户端继续用头传递。
+COOKIE_NAME = "xy_token"
+
+
+def _emp_from_request(request: Request, authorization: Optional[str]) -> Optional[str]:
+    emp = _emp_from_auth(authorization)
+    if emp:
+        return emp
+    try:
+        tok = request.cookies.get(COOKIE_NAME) if request is not None else None
+    except Exception:
+        tok = None
+    return verify_token(tok) if tok else None
 
 
 # ── 「本机免令牌」便利通道的可信判定（2026-09-30 安全加固）──────────────
@@ -138,7 +176,7 @@ def require_emp(request: Request,
                 authorization: Optional[str] = Header(None),
                 x_emp_id: Optional[str] = Header(None)) -> str:
     import accounts
-    emp = _emp_from_auth(authorization)
+    emp = _emp_from_request(request, authorization)
     if not emp and local_trust_allowed(request):
         emp = (x_emp_id or "").strip()
     if not emp:
@@ -153,7 +191,7 @@ def require_emp_local(request: Request,
                       x_emp_id: Optional[str] = Header(None)) -> str:
     import accounts
     if local_trust_allowed(request):
-        emp = (x_emp_id or "").strip()
+        emp = _emp_from_request(request, authorization) or (x_emp_id or "").strip()
         if emp and accounts.account_exists(emp):
             return emp
         if not emp and accounts.count_accounts() == 0:
@@ -164,7 +202,7 @@ def require_emp_local(request: Request,
             401, "缺少鉴权：请通过 X-Emp-Id 头指定有效账号，或使用 Bearer token"
                  "（经反向代理访问时不接受 X-Emp-Id；如确需本机通道请设 QC_LOCAL_TRUST=1 "
                  "并确保只有本机可直连）")
-    emp = _emp_from_auth(authorization)
+    emp = _emp_from_request(request, authorization)
     if not emp:
         raise HTTPException(401, "缺少鉴权：Authorization: Bearer <token>（远程访问不接受 X-Emp-Id 头）")
     if not accounts.account_exists(emp):
@@ -172,9 +210,10 @@ def require_emp_local(request: Request,
     return emp
 
 
-def require_admin(authorization: Optional[str] = Header(None)) -> str:
+def require_admin(request: Request,
+                  authorization: Optional[str] = Header(None)) -> str:
     import accounts
-    emp = _emp_from_auth(authorization)
+    emp = _emp_from_request(request, authorization)
     if not emp:
         raise HTTPException(401, "管理员操作需登录（Bearer token）")
     if not accounts.account_exists(emp):

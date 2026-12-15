@@ -1,4 +1,4 @@
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
+import { toast, apiFetch, escapeHtml, confirmAction, topModalOverlay, APP_SETTINGS, AUTH, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
 
 // ==================== 系统设置（真实持久化） ====================
 async function loadSettings(applyUI = true) {
@@ -26,6 +26,9 @@ async function loadSettings(applyUI = true) {
       window.pywebview.api.applyGlobalHotkeys(APP_SETTINGS.shortcuts).catch(function () {});
     }
   }
+  // 无操作锁定依赖 idle_lock_min：loadSettings 是异步的，refreshUserUI 可能先跑，
+  // 那一刻拿不到配置就当 0（不锁定）静默失效。设置到位后必须重新计时。
+  if (typeof _armIdleTimer === 'function' && AUTH.empId) _armIdleTimer();
   return APP_SETTINGS;
 }
 
@@ -41,12 +44,122 @@ function openSettings() {
   document.getElementById('setAnonymize').checked     = !!s.anonymize;
   document.getElementById('setOcrDynamic').checked    = !!s.ocr_dynamic;
   document.getElementById('setOcrSilent').checked     = !!s.ocr_silent;
+  const idle = document.getElementById('setIdleLockMin');
+  if (idle) idle.value = (s.idle_lock_min ?? 10);
   syncClipWatchUI();           // 同步桌面壳「监听剪贴板」开关状态
   renderShortcuts();
   populateLicenseSettings();   // 填授权状态 + 机器码
   if (typeof refreshLicenseInfo === 'function') refreshLicenseInfo();
   if (typeof loadChangelog === 'function') loadChangelog();
+  if (AUTH.role === 'admin') loadBackupStatus();   // 备份区仅管理员可见
   document.getElementById('settingsModal').style.display = 'flex';
+}
+
+// ==================== 数据备份与恢复（管理员） ====================
+function _fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + ' GB';
+  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + ' MB';
+  if (n >= 1 << 10) return (n / (1 << 10)).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+async function loadBackupStatus() {
+  const stEl = document.getElementById('setBackupStatus');
+  const listEl = document.getElementById('setBackupList');
+  if (!stEl || !listEl) return;
+  try {
+    const res = await apiFetch('/api/v1/admin/backup/status');
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '读取失败');
+    const s = d.data || {};
+    const last = s.last_backup && s.last_backup.ts ? `上次备份：${s.last_backup.ts}` : '尚未备份';
+    stEl.textContent = `${last} · 保留 ${(s.keep_days || []).join('/')} 天 · 共 ${_fmtBytes(s.total_size)} · 目录 ${s.dir || ''}`;
+    const files = s.backup_files || [];
+    listEl.innerHTML = files.length
+      ? '<table class="data-table" style="font-size:12px;"><thead><tr><th>文件</th><th>大小</th><th>时间</th><th>操作</th></tr></thead><tbody>'
+        + files.slice().reverse().map(f => `<tr>
+            <td style="font-family:monospace;font-size:11px;">${escapeHtml(f.name)}</td>
+            <td>${_fmtBytes(f.size)}</td>
+            <td>${escapeHtml((f.mtime || '').replace('T', ' '))}</td>
+            <td><button class="btn btn-xs btn-outline" onclick="restoreBackup('${escapeHtml(f.name)}')">恢复</button></td>
+          </tr>`).join('')
+        + '</tbody></table>'
+      : '<span style="color:var(--text-muted);">暂无备份文件</span>';
+  } catch (e) {
+    stEl.textContent = '读取备份状态失败：' + e.message;
+  }
+}
+
+async function runBackupNow() {
+  try {
+    const res = await apiFetch('/api/v1/admin/backup/run', { method: 'POST' });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '备份失败');
+    toast('备份完成', 'success');
+    loadBackupStatus();
+  } catch (e) { toast('备份失败：' + e.message, 'error'); }
+}
+
+async function restoreBackup(name) {
+  if (!(await confirmAction('恢复备份', `确定用「${name}」覆盖当前数据？此操作会替换现有数据库/配置，建议先「立即备份」。`, true, '恢复'))) return;
+  try {
+    const res = await apiFetch('/api/v1/admin/backup/restore', {
+      method: 'POST', body: JSON.stringify({ name })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '恢复失败');
+    toast('恢复完成，建议重启软件使数据完全生效', 'success');
+    loadBackupStatus();
+  } catch (e) { toast('恢复失败：' + e.message, 'error'); }
+}
+
+// ==================== 数据保留期清理（管理员） ====================
+function _retentionParams() {
+  const sEl = document.getElementById('setRetainSamples');
+  const aEl = document.getElementById('setRetainAudit');
+  const sd = sEl ? parseInt(sEl.value, 10) : 0;
+  const ad = aEl ? parseInt(aEl.value, 10) : 365;
+  return {
+    samples_days: Number.isFinite(sd) && sd > 0 ? sd : 0,
+    audit_days: Number.isFinite(ad) && ad > 0 ? ad : 0,
+  };
+}
+
+async function previewRetention() {
+  const p = _retentionParams();
+  const el = document.getElementById('setRetentionPreview');
+  try {
+    const res = await apiFetch(`/api/v1/admin/retention/preview?samples_days=${p.samples_days}&audit_days=${p.audit_days}`);
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '预览失败');
+    const s = d.data || {};
+    if (el) el.textContent = `将删除：样本 ${s.samples_to_delete || 0} 条，审计日志 ${s.audit_to_delete || 0} 条（尚未执行）`;
+  } catch (e) { if (el) el.textContent = '预览失败：' + e.message; }
+}
+
+async function runRetentionCleanup() {
+  const p = _retentionParams();
+  if (!p.samples_days && !p.audit_days) { toast('至少填写一项保留天数', 'warn'); return; }
+  // 先取一次规模，确认框里给出真实数字再让管理员决定
+  let preview = '';
+  try {
+    const r = await apiFetch(`/api/v1/admin/retention/preview?samples_days=${p.samples_days}&audit_days=${p.audit_days}`);
+    const d = await r.json();
+    if (d.ok && d.data) preview = `将删除样本 ${d.data.samples_to_delete || 0} 条、审计日志 ${d.data.audit_to_delete || 0} 条。`;
+  } catch (e) { /* 预览失败不阻断，确认框里提示未知 */ }
+  const msg = `${preview || '删除数量未知（预览失败）。'}\n\n此操作不可撤销，建议先「立即备份」。确定执行？`;
+  if (!(await confirmAction('清理过期数据', msg, true, '执行清理'))) return;
+  try {
+    const res = await apiFetch('/api/v1/admin/retention/cleanup', {
+      method: 'POST', body: JSON.stringify(p)
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '清理失败');
+    toast(d.message || '清理完成', 'success');
+    const el = document.getElementById('setRetentionPreview');
+    if (el) el.textContent = d.message || '';
+  } catch (e) { toast('清理失败：' + e.message, 'error'); }
 }
 
 // 把当前 APP_SETTINGS.shortcuts 渲染到设置页各行
@@ -89,6 +202,11 @@ async function saveSettings() {
     anonymize:             document.getElementById('setAnonymize').checked,
     ocr_dynamic:           document.getElementById('setOcrDynamic').checked,
     ocr_silent:            document.getElementById('setOcrSilent').checked,
+    idle_lock_min:        (function () {
+      // 0 = 不锁定；非数字/负数一律回落到默认 10 分钟，避免误存成默认关闭
+      const v = parseInt(document.getElementById('setIdleLockMin').value, 10);
+      return Number.isFinite(v) && v >= 0 ? Math.min(v, 120) : 10;
+    })(),
     shortcuts:            APP_SETTINGS.shortcuts || {},
   };
   try {
@@ -107,6 +225,8 @@ async function saveSettings() {
     const u = document.getElementById('mUser'); if (u) u.value = payload.emp_id;
     const rf = document.getElementById('ocrRefresh'); if (rf) rf.checked = payload.screen_refresh_on_ocr;
     updateShortcutHints();
+    // 无操作锁定时间即时生效：refreshUserUI 会按新的 idle_lock_min 重新计时
+    if (typeof refreshUserUI === 'function') refreshUserUI();
     // 同步自定义快捷键到桌面壳全局后台热键（PACS 聚焦时也能用新组合）
     if (window.pywebview && window.pywebview.api && window.pywebview.api.applyGlobalHotkeys) {
       window.pywebview.api.applyGlobalHotkeys(payload.shortcuts || {}).catch(function () {});
@@ -159,12 +279,18 @@ document.addEventListener('keydown', function(e) {
     SHORTCUT_ACTIONS[action].run();
     return;
   }
-  // Esc 为固定行为：先关 OCR 模态，否则在工作区清空录入
+  // Esc 为固定行为：关掉最上层可关闭的模态（确认框 / OCR / 设置 / 规则 /
+  // 导出 / 样本 / 更新…），一个模态都没有时才在工作区清空录入。
+  // 走各自的 .modal-close，清理逻辑不重复实现；lockModal 无关闭按钮，不受影响。
   if (e.key === 'Escape') {
-    const cm = document.getElementById('confirmModal');
-    if (cm && cm.style.display === 'flex') { e.preventDefault(); confirmModalResolve(false); return; }
-    if (document.getElementById('ocrModal').style.display === 'flex') closeOcrModal();
-    else if (document.getElementById('page-qc').classList.contains('active')) clearInput();
+    const ov = topModalOverlay(true);
+    if (ov) {
+      e.preventDefault();
+      const btn = ov.querySelector('.modal-close');
+      if (btn) btn.click();
+      return;
+    }
+    if (document.getElementById('page-qc').classList.contains('active')) clearInput();
   }
 });
 
@@ -191,4 +317,4 @@ function _renderShortcutRow(action) {
   if (cell) cell.textContent = fmtShortcut((APP_SETTINGS.shortcuts || {})[action]);
 }
 
-Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints });
+Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints, loadBackupStatus, runBackupNow, restoreBackup, previewRetention, runRetentionCleanup });

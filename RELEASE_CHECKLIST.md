@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.3.6 · 更新日期：2026-09-13
+> 版本：v4.4.0 · 更新日期：2026-12-15
 > 状态：现行流程
 
 ---
@@ -28,7 +28,7 @@
 **单一事实来源**：`src/version.py`
 
 ```python
-APP_VERSION = "4.3.6"
+APP_VERSION = "4.4.0"
 ```
 
 **版本号规范**：
@@ -71,6 +71,10 @@ python -m pytest -q
 # 2. Ruff 致命规则（必须全绿）
 ruff check --select E9,F63,F7,F821,F822,F811,F401,F702,B018 src/ server/
 
+# 2.1 前端 bundle 必须与 modules/*.js 同步（阻断）
+# 手工拼接漏剥 import/export 会让经典脚本直接 SyntaxError，整个界面打不开。
+python tools/rebuild_bundle.py --check
+
 # 3. 依赖安全扫描
 pip-audit -r requirements.txt
 
@@ -103,6 +107,8 @@ python -c "import sys; sys.path.insert(0,'src'); import ocr_provider; print(ocr_
 - [ ] 导出质控报表 → CSV 中文不乱码
 - [ ] 样本脱敏 → 患者姓名被去除
 - [ ] 全量数据导出 → JSON 完整
+- [ ] 保留期「预览清理规模」→ 只显示数量，不删任何数据
+- [ ] 保留期「执行清理」→ 只删早于截止日期的行，审计日志留下 retention_cleanup 记录
 
 #### 设置与维护
 - [ ] 规则维护 → 增删错别字 → 即时生效
@@ -110,14 +116,41 @@ python -c "import sys; sys.path.insert(0,'src'); import ocr_provider; print(ocr_
 - [ ] 检查更新 → 显示最新版本
 - [ ] 用户反馈 → 提交成功
 
+#### 更新闭环验收（每次发布必过，2026-12-15 新增）
+
+> 背景：更新链路曾长期「代码在、产物缺」——发布流水线死于 workflow 校验
+> 两个月无人察觉，线上 tag `latest` 缺 `latest.tar.gz`/`.sig`，自动更新全挂。
+> 本节把端到端验收固化成可勾选步骤。CI 兜底：`tests/test_update_api.py`、
+> `tests/test_update_install_e2e.py`、`tests/test_workflow_lint.py`。
+
+- [ ] **产物齐全**：tag `latest` 上 `latest.tar.gz`/`.sha256`/`.sig` 与
+      `report-qc-portable.zip`/`.sha256`/`.sig` 六件套都在
+      （`gh release view latest --repo big-William-1992/report-qc-app`）
+- [ ] **在线通道**：应用内「检查更新」→ 下载 → 显示「签名校验通过」→
+      「安装并重启」后版本替换成功，样本库/账号/规则配置/OCR 模型不丢
+- [ ] **缺 .sig 必拒**：把 `.sig` 移走后再走一遍下载 → 必须被 fail-closed
+      拒绝，应用树不被改动
+- [ ] **篡改必拒**：改动归档任意 1 字节 → `.sha256`/`.sig` 校验失败，
+      坏包被删除
+- [ ] **离线通道**：`QC_UPDATE_LOCAL_DIR` 指向含全套旁挂文件的目录 →
+      检查更新 → 下载 → 验签通过（医院内网无 GitHub 的机器走这条）
+- [ ] **空包/坏包必拒**：0 字节或只有空目录的更新包 → 拒绝安装、应用树
+      原封不动（`_INSTALLER_SRC` 空包守卫，e2e 已覆盖，真机抽查一次）
+- [ ] **本地复核签名**（可选）：
+      `python tools/sign_update.py --verify-only <归档>` 与客户端公钥一致
+
 ### 3.3 安全验证
 
 - [ ] 非本机监听（0.0.0.0）未设 QC_API_SECRET → 阻止启动
 - [ ] 登录失败 5 次 → 锁定 15 分钟
+- [ ] 无操作 10 分钟（可在设置调整）→ 自动锁定，解锁需重新输入密码
+- [ ] 解锁时密码错误 → 不计入登录失败次数（对照：普通登录错误会累计）
 - [ ] 弱密码 → 拒绝注册
 - [ ] doctor 角色 → 无法访问 admin 接口
 - [ ] 审计日志 → 敏感操作有记录
 - [ ] 数据导出 → 仅限 admin + 有审计记录
+- [ ] 更新包旁挂 `.sha256` + `.sig` → 客户端验签通过；删掉 `.sig` 后自动更新必须被拒绝
+      （签名由 CI 用 secret `UPDATE_SIGNING_KEY` 生成，本地可用 `tools/sign_update.py` 复核）
 
 ---
 
@@ -180,12 +213,12 @@ curl http://127.0.0.1:8000/api/v1/health
 
 ```bash
 # 1. 创建标签
-git tag -a v4.3.6 -m "Release v4.3.6"
-git push origin v4.3.6
+git tag -a v4.4.0 -m "Release v4.4.0"
+git push origin v4.4.0
 
 # 2. 创建 GitHub Release
-gh release create v4.3.6 \
-  --title "星衍放射质控软件 v4.3.6" \
+gh release create v4.4.0 \
+  --title "星衍放射质控软件 v4.4.0" \
   --notes-file CHANGELOG.md \
   --files "dist/*.exe" "dist/*.dmg" "dist/*.tar.gz"
 ```
@@ -242,8 +275,8 @@ curl http://127.0.0.1:8000/api/v1/version
 ### 7.1 Git 标签
 
 ```bash
-git tag -a v4.3.6 -m "Release v4.3.6 (2026-09-13)"
-git push origin v4.3.6
+git tag -a v4.4.0 -m "Release v4.4.0 (2026-09-13)"
+git push origin v4.4.0
 ```
 
 ### 7.2 版本生命周期
@@ -280,11 +313,11 @@ v4.3.7 - 2026-09-30
 
 ```bash
 # 1. 撤回 GitHub Release
-gh release delete v4.3.6 --yes
+gh release delete v4.4.0 --yes
 
 # 2. 删除标签
-git tag -d v4.3.6
-git push origin :refs/tags/v4.3.6
+git tag -d v4.4.0
+git push origin :refs/tags/v4.4.0
 
 # 3. 恢复版本号
 # src/version.py: APP_VERSION = "4.3.5"
@@ -311,6 +344,10 @@ git push origin :refs/tags/v4.3.6
 □ USER_GUIDE.md 已更新（如影响用户）
 □ 测试全绿（python -m pytest -q）
 □ Ruff 全绿（ruff check --select E9,F63,F7,F821,F822,F811,F401,F702,B018）
+□ 前端 bundle 与 modules 同步（python tools/rebuild_bundle.py --check）
+□ 分发物不含 assets/qc.db、license.dat、ris_config.json、db_dump.txt（打包白名单见 build/report_qc.spec）
+□ 发布资产附带 .sha256 与 .sig（客户端更新为 fail-closed，缺失会被拒绝）
+□ 更新闭环验收通过（§3.2「更新闭环验收」七项：产物齐全/在线/缺 sig/篡改/离线/空包）
 □ 手动验收通过（核心功能 + 安全）
 □ Windows 打包通过
 □ macOS 打包通过

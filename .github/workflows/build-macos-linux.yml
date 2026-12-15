@@ -55,6 +55,16 @@ jobs:
           with open("assets/build_info.json","w",encoding="utf-8") as f:
               json.dump(info,f,ensure_ascii=False,indent=2)
           PY
+      - name: 前端 bundle 与模块同步检查（阻断）
+        # app.bundle.js 必须由 tools/rebuild_bundle.py 从 modules/*.js 生成；
+        # 手工拼接漏剥 import/export 会让经典脚本直接 SyntaxError。
+        run: python3 tools/rebuild_bundle.py --check
+      - name: 单元测试闸（pytest 全量，阻断）
+        # 2026-12-13 新增：此前 macOS 构建流水线打包前不跑测试，规则引擎回归
+        # 只能在 Windows 任务里发现。规则改动必须全绿才能出包。
+        run: |
+          python -m pip install pytest
+          python -m pytest tests/ -q --tb=short
       - name: Build app (PyInstaller → dist/报告质控软件.app)
         run: python -m PyInstaller build/report_qc.spec --noconfirm --clean
       - name: Verify bundle (OCR 模型 + server + web 前端, 非阻断)
@@ -86,12 +96,18 @@ jobs:
           test -d "dist/报告质控软件.app" || { echo "::error::未生成 .app，构建失败"; exit 1; }
           hdiutil create -volname "星衍AI放射质控" -srcfolder "dist/报告质控软件.app" \
             -ov -format UDZO "星衍AI放射质控-${{ env.APP_VERSION }}.dmg"
+      # secrets 不允许出现在 steps.if（GitHub Context availability 表），
+      # 用在那里会让整个 workflow 文件校验失败（0 job + "workflow file issue"），
+      # 2026-10-15 起本文件因此一直没跑起来。改为脚本内判空跳过，行为等价。
       - name: Import Developer ID cert
-        if: ${{ secrets.MACOS_CERT_P12 != '' }}
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
+          if [ -z "$MACOS_CERT_P12" ]; then
+            echo "未配置 MACOS_CERT_P12，跳过签名/公证"
+            exit 0
+          fi
           echo "$MACOS_CERT_P12" | base64 --decode > cert.p12
           security create-keychain -p "" build.keychain
           security import cert.p12 -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
@@ -99,19 +115,28 @@ jobs:
           security unlock-keychain -p "" build.keychain
           security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
       - name: Codesign app
-        if: ${{ secrets.MACOS_CERT_P12 != '' }}
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
         run: |
+          if [ -z "$MACOS_CERT_P12" ]; then
+            echo "未配置 MACOS_CERT_P12，跳过 codesign"
+            exit 0
+          fi
           IDENTITY=$(security find-identity -v -p codesigning build.keychain \
             | grep -oE "Developer ID Application:[^(]+" | head -1 | sed 's/:$//' | sed 's/ *$//')
           echo "Signing with: $IDENTITY"
           codesign --force --options runtime --timestamp --sign "$IDENTITY" "dist/报告质控软件.app"
       - name: Notarize & staple
-        if: ${{ secrets.MACOS_CERT_P12 != '' }}
         env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "$MACOS_CERT_P12" ]; then
+            echo "未配置 MACOS_CERT_P12，跳过公证"
+            exit 0
+          fi
           xcrun notarytool submit "星衍AI放射质控-${{ env.APP_VERSION }}.dmg" \
             --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" \
             --team-id "$APPLE_TEAM_ID" --wait
@@ -159,32 +184,36 @@ jobs:
         run: |
           APPDIR="dist/星衍AI放射质控.AppDir"
           mkdir -p "$APPDIR"
-          cp -a "dist/报告质控软件/." "$APDIR/"
-          cat > "$APDIR/星衍AI放射质控.desktop" <<'EOS'
+          cp -a "dist/报告质控软件/." "$APPDIR/"
+          cat > "$APPDIR/星衍AI放射质控.desktop" <<'EOS'
           [Desktop Entry]
           Type=Application
           Name=星衍AI放射质控
           Exec=报告质控软件
           Categories=Utility;
           EOS
-          cat > "$APDIR/AppRun" <<'EOS'
+          cat > "$APPDIR/AppRun" <<'EOS'
           #!/bin/bash
           HERE="$(dirname "$(readlink -f "${0}")")"
           export PYWEBVIEW_BACKEND="${PYWEBVIEW_BACKEND:-gtk}"
           exec "$HERE/报告质控软件" "$@"
           EOS
-          chmod +x "$APDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
           curl -fsSL -o linuxdeploy.AppImage \
             https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy.AppImage
-          ./linuxdeploy.AppImage --appimage-extract-and-run --appdir "$APDIR" --output appimage
+          ./linuxdeploy.AppImage --appimage-extract-and-run --appdir "$APPDIR" --output appimage
           mv 星衍AI放射质控-*.AppImage "星衍AI放射质控-${{ env.APP_VERSION }}.AppImage"
       - name: GPG sign (detached)
-        if: ${{ secrets.LINUX_GPG_KEY != '' }}
         env:
           LINUX_GPG_KEY: ${{ secrets.LINUX_GPG_KEY }}
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
         run: |
+          # 同上：secrets 不能用于 steps.if，改为脚本内判空跳过
+          if [ -z "$LINUX_GPG_KEY" ]; then
+            echo "未配置 LINUX_GPG_KEY，跳过 GPG 签名"
+            exit 0
+          fi
           echo "$LINUX_GPG_KEY" | base64 --decode | gpg --batch --import
           gpg --batch --yes --passphrase "$LINUX_GPG_PASSPHRASE" \
             --detach-sign --armor "星衍AI放射质控-${{ env.APP_VERSION }}.AppImage"

@@ -743,6 +743,15 @@ def main():
 
     print("星衍AI放射质控 · 启动中…")
 
+    # 全局异常钩子（2026-10 修复）：install_excepthook 此前全仓无调用点，
+    # ARCHITECTURE §2.5 承诺的「崩溃落盘 + 错误报告」实际不成立。
+    # 必须在依赖预检之前安装，这样后端导入失败也能留下结构化记录。
+    try:
+        import log_utils
+        log_utils.install_excepthook()
+    except Exception:
+        pass
+
     # 依赖预检：后端模块（含 cv2 / uvicorn / fastapi / sqlalchemy 等）必须可导入，
     # 否则后端起不来、health 永远不通、_wait_ready 超时后整个进程静默退出，
     # 表现为"软件打不开"。提前 import 一次，缺依赖时给出明确指引而不是干等。

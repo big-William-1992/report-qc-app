@@ -12,16 +12,15 @@ license 状态存于 appdata 目录下的 license.json（与 web_settings.json �
 机器码 / 验签逻辑与 Tkinter 版一致，确保同一台机器两版激活码互通。
 """
 import os
-import json
-import hmac
-import hashlib
 import base64
 import datetime
-import platform
-import subprocess
-import socket
 
 from server.core import _restrict_file_access
+
+try:
+    import license_store
+except ImportError:  # 极端情况下 src 未进 sys.path
+    from src import license_store
 
 TRIAL_DAYS = 90
 
@@ -63,19 +62,11 @@ def _license_path(appdata_dir: str) -> str:
 
 
 def _read_license(appdata_dir: str) -> dict:
-    try:
-        with open(_license_path(appdata_dir), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    return license_store.read_license(_license_path(appdata_dir))
 
 
 def _write_license(appdata_dir: str, data: dict) -> None:
-    os.makedirs(appdata_dir, exist_ok=True)
-    tmp = _license_path(appdata_dir) + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, _license_path(appdata_dir))  # 2026-08-18 M7：原子写
+    license_store.write_license(_license_path(appdata_dir), data)
     try:
         _restrict_file_access(_license_path(appdata_dir))
     except Exception:
@@ -87,54 +78,30 @@ def _write_license(appdata_dir: str, data: dict) -> None:
 
 
 # ---------------- 硬件标识（激活码绑定对象） ----------------
+# 实现已收敛到 license_store（Tkinter 版共用同一套）
 
 def _stable_hw_id() -> str:
-    """稳定的硬件标识：重装系统/换网卡尽量不变。
-    Windows=MachineGuid / macOS=IOPlatformUUID / Linux=/etc/machine-id /
-    兜底=hostname。与 src/license_utils.py 完全一致。"""
-    sysname = platform.system()
-    try:
-        if sysname == "Windows":
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                r"SOFTWARE\Microsoft\Cryptography") as k:
-                return winreg.QueryValueEx(k, "MachineGuid")[0].strip()
-        elif sysname == "Darwin":
-            out = subprocess.check_output(
-                ["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"]).decode()
-            for line in out.splitlines():
-                if "IOPlatformUUID" in line:
-                    return line.split('"')[3].strip()
-        else:
-            with open("/etc/machine-id") as f:
-                return f.read().strip()
-    except Exception:
-        try:
-            from .log_utils import log_quiet
-        except ImportError:
-            from log_utils import log_quiet
-        log_quiet(__name__)
-    return socket.gethostname().strip() or "UNKNOWN"
+    return license_store.stable_hw_id()
 
 
 def machine_id() -> str:
     """展示用短机器码（发卡 / 客服核对用）。"""
-    return hashlib.md5(_stable_hw_id().encode("utf-8")).hexdigest()[:12]
+    return license_store.machine_id()
 
 
 # ---------------- 试用期 ----------------
 
 # 2026-08-18 M7：first_run 与机器硬件标识绑定做 HMAC 防篡改（与 src/license_utils.py 同口径）。
 def _trial_hmac_key() -> bytes:
-    return hashlib.sha256((_stable_hw_id() + "::xingyan-trial-v1").encode("utf-8")).digest()
+    return license_store._trial_hmac_key()
 
 
 def _trial_sign(date_str: str) -> str:
-    return hmac.new(_trial_hmac_key(), date_str.encode("utf-8"), hashlib.sha256).hexdigest()
+    return license_store.sign_date(date_str)
 
 
 def _trial_verify(date_str: str, sig: str) -> bool:
-    return hmac.compare_digest(_trial_sign(date_str), (sig or "").lower())
+    return license_store.verify_date(date_str, sig)
 
 
 def _activated_valid(lic: dict) -> bool:
@@ -143,7 +110,8 @@ def _activated_valid(lic: dict) -> bool:
     ② activation_code 必须仍能通过 Ed25519 验签（防手改 {activated:true} 伪造）。"""
     if not lic.get("activated"):
         return False
-    if lic.get("machine_id") != machine_id():
+    # 浮动授权签的是部门标识，机器指纹不参与比对（与 src/license_utils.py 同口径）
+    if not lic.get("floating_license") and lic.get("machine_id") != machine_id():
         return False
     code = (lic.get("activation_code") or "").strip()
     return bool(code) and validate_activation_code(code)
@@ -158,6 +126,13 @@ def check_trial(appdata_dir: str):
     if _activated_valid(lic):
         return ("activated", 0)
     first_run_raw = lic.get("first_run")
+    if not first_run_raw:
+        # 主文件缺 first_run: 先看副锚点 —— 删 license.json 不应重置试用
+        anchor = license_store.read_anchor(_license_path(appdata_dir))
+        if anchor:
+            lic["first_run"] = anchor
+            _write_license(appdata_dir, lic)
+            first_run_raw = anchor
     if not first_run_raw:
         today = datetime.date.today().isoformat()
         lic["first_run"] = {"date": today, "sig": _trial_sign(today)}

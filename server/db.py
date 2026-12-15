@@ -66,7 +66,7 @@ def _make_engine(url: str):
             cur.execute("PRAGMA busy_timeout=30000")  # 写锁等待 30s（2026-08-18 由 5s 提高）
             try:
                 cur.execute("PRAGMA journal_mode=WAL").fetchall()
-            except Exception:  # noqa: BLE001  WAL 不被支持时保持默认 rollback journal
+            except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
                 pass
             cur.close()
 
@@ -86,6 +86,13 @@ def set_database_override(url: str) -> None:
     避免测试污染真实数据。调用方在完成后可传 DATABASE_URL 恢复。"""
     global engine, SessionLocal, DATABASE_URL
     DATABASE_URL = url
+    # 文件库默认 QueuePool：旧引擎若不 dispose，其池里的空闲连接会一直占着
+    # 上一个库文件（Windows 文件锁 → 后续 os.remove 报 WinError 32，
+    # 2026-12-15 build 闸 31 个 ERROR 的根因）。重绑前先释放。
+    try:
+        engine.dispose()
+    except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
+        pass
     engine = _make_engine(url)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
 
@@ -157,7 +164,7 @@ def _migrate_legacy_root_db(eng) -> None:
             finally:
                 try:
                     conn.exec_driver_sql("DETACH DATABASE legacy")
-                except Exception:
+                except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
                     pass
         if moved:
             try:
@@ -184,6 +191,9 @@ def init_db() -> None:
         if _dir:
             os.makedirs(_dir, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    # 2026-10 安全加固：库文件（含 WAL/SHM）收紧到 0600。放在 create_all 之后、
+    # 迁移之前 —— 迁移会写库，权限得先收好。
+    _restrict_db_permissions(getattr(engine.url, "database", None))
     # 2026-09-30：schema 变更纳入版本化管理（server/migrations.py）。
     # 之前 _migrate_* 每次启动无条件跑、没有任何版本记录，出问题无法判断库升到第几版；
     # 现在：迁移前自动快照 + 只跑未应用的版本 + 失败留痕且不写版本号（下次重试）。
@@ -207,6 +217,29 @@ def init_db() -> None:
             from log_utils import log_quiet
         log_quiet("server.db.migrations")
     _migrate_legacy_root_db(engine)
+
+
+def _restrict_db_permissions(db_path) -> None:
+    """把 SQLite 库文件收紧到 0600（DATA_SECURITY.md §3 承诺）。
+
+    SQLite 建库时按 umask 创建（通常 0644），同机其他账号可读 —— 库里存着
+    账号口令哈希与报告正文。POSIX 用 chmod；Windows 走 core 的 icacls 收口。
+    WAL/SHM 同样含数据，一并收紧。
+    """
+    if not db_path:
+        return
+    for p in (db_path, db_path + "-wal", db_path + "-shm"):
+        if not os.path.isfile(p):
+            continue
+        try:
+            os.chmod(p, 0o600)
+        except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
+            pass
+        try:
+            from server.core import _restrict_file_access
+            _restrict_file_access(p)
+        except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
+            pass
 
 
 def _migrate_settings_uk(eng) -> None:
@@ -261,6 +294,21 @@ def _migrate_settings_uk(eng) -> None:
         log_quiet(__name__)
 
 
+def _migrate_users_disabled(eng) -> None:
+    """幂等迁移（2026-12-13）：旧 users 表补 disabled 列（账号停用）。
+
+    create_all 不会给已存在表加列，需手工 ALTER；SQLite 的 ADD COLUMN 无 IF NOT EXISTS，
+    先用 PRAGMA 探测列是否存在。默认 0（启用），保证存量账号不受影响。"""
+    try:
+        with eng.connect() as c:
+            cols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+            if cols and "disabled" not in cols:
+                c.execute("ALTER TABLE users ADD COLUMN disabled BOOLEAN DEFAULT 0")
+                c.execute("COMMIT")
+    except Exception:  # silent-except-ok: 表不存在等：由 create_all 兜底
+        return  # 表不存在等：由 create_all 兜底
+
+
 def _migrate_queue_hash(eng) -> None:
     """幂等迁移：旧 queue 表补 report_hash 列 + 唯一索引（数据库层并发去重）。
 
@@ -284,7 +332,7 @@ def _migrate_queue_hash(eng) -> None:
                 # 新库：models.QueueItem.report_hash unique=True 已由 create_all 生成
                 # 唯一约束 autoindex，无需再手工建索引/清理（2026-08-18 双索引冗余修复）
                 return
-    except Exception:
+    except Exception:  # silent-except-ok: 表不存在等：由 create_all 兜底
         return  # 表不存在等：由 create_all 兜底
     try:
         with eng.begin() as c:

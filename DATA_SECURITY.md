@@ -25,18 +25,23 @@
 
 ## 2. 数据存储位置
 
-| 平台 | 数据库路径 |
-|------|-----------|
-| macOS | `~/Library/Application Support/星衍放射质控软件/qc.db` |
-| Windows | `%LOCALAPPDATA%\星衍放射质控软件\qc.db` |
-| Linux | `~/.local/share/星衍放射质控软件/qc.db` |
+| 运行方式 | 平台 | 数据库路径 |
+|----------|------|-----------|
+| 源码运行 | 任意 | `<项目根>/qc.db`（`DATABASE_URL` 未设置时） |
+| 打包安装 | macOS | `~/Library/Application Support/MedicalReportQC/qc.db` |
+| 打包安装 | Windows | `%APPDATA%\MedicalReportQC\qc.db` |
+| 打包安装 | Linux | `~/MedicalReportQC/qc.db` |
+| 测试隔离 | 任意 | `QC_DB_OVERRIDE` 指定的路径优先 |
+
+> 数据目录名为 **`MedicalReportQC`**（非产品中文名）；可用 `QC_APPDATA` 环境变量覆盖用户数据目录。
+> 账号/科室/样本已并入单一 `qc.db`（旧版独立 `samples.db` 已废弃）。
 
 ## 3. 数据加密
 
 | 层级 | 措施 |
 |------|------|
-| 文件系统 | SQLite 数据库文件权限 0600（仅当前用户可读） |
-| 授权文件 | license.dat 权限 0600（仅当前用户可读） |
+| 文件系统 | SQLite 数据库文件权限 0600（仅当前用户可读；建库后由 `server/db.py` 收紧） |
+| 授权文件 | `MedicalReportQC/license.json` 权限 0600（旧版 `assets/license.dat` 首次读取时自动迁移，保留作回滚） |
 | 传输 | 本地回环通信（127.0.0.1），不经网络 |
 | 备份 | 备份文件继承原文件权限 |
 
@@ -54,8 +59,8 @@
 
 - **自动备份**：每日一次，VACUUM INTO 在线备份（不锁库）
 - **保留策略**：7 天 / 30 天 / 90 天三级轮转
-- **备份内容**：数据库文件 + 配置文件（授权、规则、RIS 配置）
-- **备份位置**：本地 `~/.local/share/xingyan_qc/backups/`
+- **备份内容**：数据库文件（qc.db，样本库已并入）+ 配置文件（`license.json`、`rules_config.json`、`ris_config.json`）
+- **备份位置**：用户数据目录下的 `backups/`（macOS：`~/Library/Application Support/MedicalReportQC/backups/`；Windows：`%APPDATA%\MedicalReportQC\backups\`；Linux：`~/MedicalReportQC/backups/`）
 
 ## 6. 数据导出
 
@@ -83,6 +88,7 @@ GET /api/v1/export/data
 - **错误报告**：仅写**本地**结构化日志（`src/error_reporter.py`），
   上下文经"白名单键 + 去标识擦洗"处理；**远程上报未实现**（不联网）。
   2026-09-30 更正：原文"匿名错误上报"易被理解为会把数据传出去，与实际不符。
+  （脱敏口径：患者标识/年龄/检查号/报告段落一律抹除）
 
 ---
 

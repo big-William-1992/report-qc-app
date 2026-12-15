@@ -115,7 +115,15 @@ class TemplateRulesMixin:
                 #   而误报聚焦性合法报告（子宫肌瘤/卵巢囊肿等）。
                 _relaxed = FOCUSED_TYPE_PRIMARY.get(matched_type)
                 _covered = bool(_relaxed) and any(o in combined for o in _relaxed)
-                if not _covered and not _claims_normal(combined):
+                # 复查/对比片豁免（2026-12-13）：『与 YYYY-MM-DD 片对比，结节较前增大』
+                # 这类随访报告按规范只描述变化，天然不逐字点名全部结构要素。若仍强制
+                # 必查要素，所有复查报告都会误报——而复查片正是漏诊风险最高、最常质控的场景。
+                # 仅在报告明确带对比/随访且已描述变化时豁免；普通普查报告不受影响。
+                _is_followup = bool(re.search(
+                    r"与.{0,12}(?:片|CT|MRI|MR|DR|报告|检查).{0,6}(?:对比|比较|相比)|"
+                    r"较前|较上次|较旧片|对比旧片|复查(?:CT|MRI|MR|片|示|见)",
+                    combined))
+                if not _covered and not _is_followup and not _claims_normal(combined):
                     sample = "、".join(missing[:6])
                     out.append(Finding("R18-COVERAGE", "报告必查要素漏写", "medium",
                         f"「{matched_type}」报告缺少必查要素：{sample}。{req['提示']}",

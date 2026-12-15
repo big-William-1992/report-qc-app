@@ -70,11 +70,17 @@
 | 事故 | 现象 | 现状 |
 |------|------|------|
 | 第二套引擎 | `src/engine.py` 门面 + `engine_types/helpers/config/ner/meta.py` + `src/rules_*.py`。Python「常规包优先于同名模块」→ `import engine` 永远命中 `src/engine/` 包，门面及其规则模块**从不执行**，却仍被 patch | 2026-09-30 已删除 |
-| 第二套路由 | `server/routes/` 下 10 个模块从未被 `include_router`（main.py 只注册了 route_push），且内容比 main.py 陈旧；实测 49 处「路径+方法」重复注册，后注册的永不生效 | 2026-09-30 已删除 |
+| 第二套路由 | 曾有 10 个模块从未被 `include_router`（main.py 只注册了 route_push），且内容比 main.py 陈旧；实测 49 处「路径+方法」重复注册，后注册的永不生效 | 2026-09-30 删除 → 2026-12 **正式拆分**：11 个模块全部注册，main.py 内同名端点已删净 |
 
 **规矩**：
 - 引擎只有一个实现：`src/engine/` 包。**不要**再新建 `src/engine.py`。
 - `server/routes/` 下每个模块都必须被 `main.py` `include_router`；要拆路由就一次拆完并删掉 main.py 里的同名端点。
+- **新增端点放哪**：先看有没有对口的 `route_*.py`（accounts / admin / feedback /
+  license / ocr / push / qc / queue / ris / screen / stats / update），有就加在那里；
+  都不对口才写 `main.py`。加完确认它真的被注册（`app.routes` 里能查到路径）。
+- **模块级可变状态要当心**：`_update_dl` 这类进程内状态住在 `route_update.py`。
+  别在 `main.py` 里改它的副本——`from x import VAR` 拿的是**导入那一刻的值**，
+  改了不生效（测试 monkeypatch 因此静默失效过，详见 `route_update._exit_delay`）。
 - 别在同一路径上重复注册端点（FastAPI 只认第一个，第二份是静默死代码）。
 - 这些约定由 `tests/test_single_implementation.py` 守着——它失败说明又长出来了。
 
@@ -181,6 +187,32 @@
   直接赋值会永久污染其它用例（实测让 4 个用例连带失败）。
 
 ## 14. 门禁与"静默失效"
+
+### 14.0 写了却没人调用 = 死代码（2026-12-15 实例）
+
+`RuleEngine.run_with_feedback()` 的 docstring 白纸黑字写着「为 server 两条质控通路
+共同调用」，实际 `server/qc_runtime.py` 和 `server/deps.py` 都只调 `eng.run()` ——
+**R19 反馈闭环整体是死的**，审核页长期空壳。飘了很久，最后是 CI 抓到的。
+
+**为什么本地没抓到（更值得记）**：那条测试读的是 `data/feedback/pending.json`，
+而 `data/` 不被 git 跟踪。开发机上有历史残留 → 断言恒真；CI 干净 checkout → 立刻红。
+
+**规矩**：
+- 加"旁路/回调/沉淀"类逻辑（反馈、埋点、审计、缓存预热）时，**必须同时加一条
+  「前置状态为空 → 触发 → 断言产生了数据」的测试**。只断言"存在数据"等于没测。
+- 测试依赖的目录若不在 git 里（`data/`、`assets/*.db`、用户数据目录），
+  必须 `monkeypatch.setattr` 指到 `tmp_path`，不能读仓库里的真实残留。
+- 改完后**反向验证一次**：把修复改回去，确认测试真的会红。不红就是测试没测到。
+- `RuleEngine` 的质控入口统一走 `engine.run_engine(eng, text, meta)`
+  （它会分流到 `run_with_feedback`；`LLMEngine` 没有该方法则退回 `run`）。
+  **不要再在调用点写 `eng.run()`** —— 每写一次就多一个漏沉淀的地方。
+
+### 14.1 CI 触发范围
+
+`build-windows.yml` 只在 `push:main` 和 `pull_request:main` 触发（2026-12-15 才补上
+PR 触发，之前 PR 上根本跑不到打包与装机测试）。`publish` / `test-update` 用
+`if: github.event_name != 'pull_request'` 挡在 PR 之外 —— **publish 第一步就会
+删掉线上 latest release**，让 PR 触发它等于谁开个 PR 就能冲掉发布物。
 
 - 提交前跑 `bash scripts/check_all.sh`（可选 `WITH_E2E=1` / `WITH_COVERAGE=1`）。
 - 新增 `except` 分支必须留痕：`logger.warning(...)` 或 `log_quiet(__name__)`

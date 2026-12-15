@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 系统架构设计
 
 > MetaGPT SOP · Phase 2 — Architect
-> 版本：v4.3.6 · 更新日期：2026-09-13
+> 版本：v4.4.0 · 更新日期：2026-12-15
 > 状态：生产运行
 
 ---
@@ -121,8 +121,8 @@ server/
 ├── db.py                   # SQLAlchemy 连接管理（唯一数据层：engine/SessionLocal/Base）
 ├── models.py               # ★ 唯一 schema 真相源（User/Department/Sample/QueueItem/Setting/Order/AuditLog）
 ├── schemas.py              # Pydantic 请求/响应模型
-├── deps.py                 # 依赖注入（require_emp / require_admin / require_license_active）
-├── security.py             # 鉴权模块（HMAC token / 登录锁定 / CORS）
+├── deps.py                 # 数据层依赖（队列/设置/审计/登录限流）
+├── security.py             # 鉴权模块（HMAC token / 登录锁定 / CORS / require_* / require_license_active）
 ├── license_web.py          # Web 授权状态
 ├── core.py                 # 核心配置
 ├── routes/                 # 路由模块
@@ -289,18 +289,23 @@ window.token             // Bearer token
 请求 → require_emp 依赖 → 验证 Bearer token → 返回 user
   ├── require_admin: 额外检查 role == 'admin'
   ├── require_license_active: 检查授权状态（试用/激活）
-  └── 写接口强制 require_license_active（15 个接口）
+  └── 写接口强制 require_license_active（19 个接口：main.py 18 + PACS 推送 1）
 ```
 
 ### 3.3 安全头
 
 ```
-Content-Security-Policy: default-src 'self'
+Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'
 X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
-X-XSS-Protection: 1; mode=block
-Strict-Transport-Security: max-age=31536000; includeSubDomains
+Referrer-Policy: no-referrer
 ```
+
+> `X-XSS-Protection` 与 `Strict-Transport-Security` 当前**未发送**（本地 HTTP 部署下
+> HSTS 无意义，X-XSS-Protection 已被主流浏览器废弃）。此前的文档写了但代码没有，
+> 2026-10 已按实际实现修正。
+> `script-src 'unsafe-inline'` 是历史内联事件处理器（onclick）的妥协，收紧前需先
+> 把这些处理器改为 `addEventListener`。
 
 ---
 
@@ -375,8 +380,7 @@ Strict-Transport-Security: max-age=31536000; includeSubDomains
 | `QC_UPDATE_LOCAL_DIR` | 空 | 离线更新目录 |
 | `QC_FLOATING_LICENSE` | false | 浮动授权模式 |
 | `QC_FLOATING_SEATS` | 1 | 浮动授权座位数 |
-| `QC_ERROR_REPORT_ENABLED` | true | 是否启用错误报告 |
-| `QC_ERROR_REPORT_URL` | 空 | 远程上报端点 |
+| `QC_ERROR_REPORT_ENABLED` | true | 本地错误报告开关（仅写本地 JSONL，无远程上传端点） |
 
 ---
 

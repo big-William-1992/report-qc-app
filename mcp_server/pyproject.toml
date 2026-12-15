@@ -1,0 +1,17 @@
+[project]
+name = "xingyan-radiology-qc-mcp"
+version = "1.0.0"
+description = "星衍放射质控通用 MCP Server：把放射报告质控引擎（规则 + LLM 语义层）以 Model Context Protocol 暴露给任意 LLM 客户端。纯标准库、离线优先、PHI 安全。"
+readme = "README.md"
+requires-python = ">=3.10"
+# 零第三方依赖：仅用 Python 标准库实现 MCP stdio 传输与 JSON-RPC。
+dependencies = []
+
+[project.scripts]
+xingyan-qc-mcp = "qc_mcp_server:main"
+
+[tool.setuptools]
+py-modules = ["qc_mcp_server", "qc_bridge"]
+
+[tool.setuptools.package-data]
+# 引擎代码由仓库 src/ 提供，本包仅桥接，不打包引擎本身。

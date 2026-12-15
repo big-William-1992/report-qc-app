@@ -67,7 +67,8 @@ def _run_qc(report: str, meta: dict, auto_fix: bool) -> dict:
         except Exception:
             # LLM 引擎加载失败，降级到规则引擎
             eng = engine.RuleEngine()
-    findings = eng.run(report, meta)
+    # 与 qc_runtime._run_qc 同一入口（含 R19 反馈沉淀）。别写回 eng.run()。
+    findings = engine.run_engine(eng, report, meta)
     score = engine.score_summary(engine.score(findings))
     data = {
         "findings": [f.__dict__ for f in findings],

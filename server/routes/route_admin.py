@@ -11,6 +11,8 @@ route_admin.py — 管理端（审计/授权/订单/错误报告/备份）（202
 错误报告   GET  /api/v1/admin/errors · /errors/export
 备份恢复   GET  /api/v1/admin/backup/status
            POST /api/v1/admin/backup/run · /backup/restore
+保留期清理 GET  /api/v1/admin/retention/preview   预览待删行数（只读，2026-12 合入）
+           POST /api/v1/admin/retention/cleanup   按保留天数删除（等保项）
 
 全部走 `require_admin`（除个别读接口用 `require_emp_local`）。
 依赖均为共享模块：`server.models.Order`（订单状态机）、`src/backup`、
@@ -18,8 +20,8 @@ route_admin.py — 管理端（审计/授权/订单/错误报告/备份）（202
 
 ## 2026-09-30 修复：订单域 5 个端点此前 100% 不可用
 
-`orders` 的 list/create/confirm/cancel/export 都调用 `db.get_session()`，
-而 `server/db.py` **没有这个函数**（只有 `SessionLocal` 与 `get_db` 生成器）→
+`orders` 的 list/create/confirm/cancel/export 都调用了 db 模块上一个
+**并不存在的** get_session，而 `server/db.py` 只有 `SessionLocal` 与 `get_db` 生成器 →
 每个请求都以 `AttributeError` 失败。因为该域**没有任何测试覆盖**，
 这个缺陷一直存在（连同 main.py 里的 `/api/v1/export/data`，同一写法）。
 现统一改为 `SessionLocal()`（本仓其余代码的写法）。
@@ -383,4 +385,92 @@ def backup_restore(req: Dict[str, Any], admin: str = Depends(require_admin)):
     if not result.get("ok"):
         raise HTTPException(500, f"恢复失败: {'; '.join(result.get('errors', []))}")
     return _envelope(True, "OK", result, "恢复完成")
+
+
+# ─── 数据保留期清理（等保项，2026-12 合入）───────────────────────────────
+# 等保要求「数据到期可清理」且操作留痕。两条约束：
+#   1. preview 只读，先让操作人看到真实行数，避免误删；
+#   2. cleanup 必须显式给天数，两项都为 0 时拒绝（防「空参数即清空」）。
+_RETENTION_MIN_DAYS = 1
+_RETENTION_MAX_DAYS = 3650
+
+
+def _retention_cutoff(days: int):
+    """把保留天数换算成截止时间；越界直接 400。"""
+    import datetime as _dt
+    if days < _RETENTION_MIN_DAYS or days > _RETENTION_MAX_DAYS:
+        raise HTTPException(
+            400, f"保留天数需在 {_RETENTION_MIN_DAYS}~{_RETENTION_MAX_DAYS} 之间")
+    return _dt.datetime.now() - _dt.timedelta(days=days)
+
+
+@router.get("/api/v1/admin/retention/preview")
+def retention_preview(samples_days: int = 0, audit_days: int = 365,
+                      admin: str = Depends(require_admin)):
+    """预览清理规模（不删任何数据）。samples_days=0 表示不清理样本库。"""
+    import sqlite3
+    import samplelib
+    from server.models import AuditLog
+    out: Dict[str, Any] = {"samples_days": samples_days, "audit_days": audit_days,
+                           "samples_to_delete": 0, "audit_to_delete": 0}
+    if samples_days > 0:
+        cutoff = _retention_cutoff(samples_days)
+        with sqlite3.connect(samplelib.db_path()) as conn:
+            out["samples_to_delete"] = conn.execute(
+                "SELECT COUNT(*) FROM samples WHERE ts < ?",
+                (cutoff.strftime("%Y-%m-%dT%H:%M:%S"),)).fetchone()[0]
+    if audit_days > 0:
+        cutoff = _retention_cutoff(audit_days)
+        sess = SessionLocal()
+        try:
+            out["audit_to_delete"] = sess.query(AuditLog).filter(
+                AuditLog.ts < cutoff).count()
+        finally:
+            sess.close()
+    return _envelope(True, "OK", out)
+
+
+@router.post("/api/v1/admin/retention/cleanup")
+def retention_cleanup(req: Dict[str, Any], admin: str = Depends(require_admin)):
+    """删除超出保留期的样本与审计日志。必须显式传天数；两者都为 0 时拒绝。
+
+    body: {"samples_days": 730, "audit_days": 365}
+    返回实际删除行数（清理动作本身也会写一条 audit_log 留痕）。
+    """
+    import sqlite3
+    import samplelib
+    from server.deps import log_audit
+    from server.models import AuditLog
+    try:
+        samples_days = int(req.get("samples_days") or 0)
+        audit_days = int(req.get("audit_days") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "samples_days / audit_days 必须是整数")
+    if samples_days <= 0 and audit_days <= 0:
+        raise HTTPException(400, "至少指定一项保留天数（0 表示不清理该项）")
+    deleted_samples = deleted_audit = 0
+    if samples_days > 0:
+        cutoff = _retention_cutoff(samples_days)
+        cutoff_s = cutoff.strftime("%Y-%m-%dT%H:%M:%S")
+        with sqlite3.connect(samplelib.db_path()) as conn:
+            deleted_samples = conn.execute(
+                "SELECT COUNT(*) FROM samples WHERE ts < ?", (cutoff_s,)).fetchone()[0]
+            conn.execute("DELETE FROM samples WHERE ts < ?", (cutoff_s,))
+            conn.commit()
+    if audit_days > 0:
+        cutoff = _retention_cutoff(audit_days)
+        sess = SessionLocal()
+        try:
+            deleted_audit = sess.query(AuditLog).filter(
+                AuditLog.ts < cutoff).delete(synchronize_session=False)
+            sess.commit()
+        finally:
+            sess.close()
+    log_audit(admin, "retention_cleanup",
+              {"samples_days": samples_days, "audit_days": audit_days,
+               "deleted_samples": deleted_samples, "deleted_audit": deleted_audit},
+              "local")
+    return _envelope(True, "OK",
+                     {"deleted_samples": deleted_samples, "deleted_audit": deleted_audit},
+                     f"已清理样本 {deleted_samples} 条、审计日志 {deleted_audit} 条")
 

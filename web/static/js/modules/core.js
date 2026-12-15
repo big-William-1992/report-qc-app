@@ -32,16 +32,20 @@ let APP_SETTINGS = {
 };
 
 // ==================== 账号 / 授权上下文 ====================
-// 登录态在 localStorage 持久化：刷新页面不必重复登录
+// 2026-10 安全审查：会话令牌由服务端写入 httpOnly Cookie（JS 读不到，
+// XSS 无法把 24h 会话带走），前端不再持久化 token。
+// 这里只保留非敏感的展示信息；旧版本存在 localStorage 的 xy-token 主动清除。
 let AUTH = {
-  token: localStorage.getItem('xy-token') || '',
+  token: '',
   empId: localStorage.getItem('xy-emp') || '',
   name:  localStorage.getItem('xy-name') || '',
   role:  localStorage.getItem('xy-role') || '',
 };
+try { localStorage.removeItem('xy-token'); } catch (e) {}
 window.LICENSE_STATUS = null;   // 最近一次授权状态聚合
 
-// 统一 API 封装：自动附加鉴权头（授权相关请求使用；业务请求沿用原 fetch 不受影响）
+// 统一 API 封装：同源请求自动带 Cookie；Bearer 仅在内存 token 存在时附加
+// （保留给脚本/兼容场景，浏览器 SPA 走 Cookie）。
 async function apiFetch(url, opts = {}) {
   opts.headers = Object.assign({}, opts.headers || {});
   opts.headers['Content-Type'] = opts.headers['Content-Type'] || 'application/json';
@@ -98,6 +102,79 @@ function confirmModalResolve(val) {
     r(val);
   }
 }
+
+// ==================== 模态键盘与焦点管理 ====================
+// 检查单里两处欠账：Esc 只认 OCR/确认框，其它模态关不掉；模态打开时焦点
+// 没进去，Tab 会一路跳到被遮住的底层页面。
+let _modalOpener = null;
+
+// 最上层可见模态。onlyDismissable=true 只认带 .modal-close 的——lockModal
+// 是会话锁，既不能被 Esc 关掉，也不该把焦点交出去。
+function topModalOverlay(onlyDismissable) {
+  const list = [...document.querySelectorAll('.modal-overlay')].filter(el => {
+    if (getComputedStyle(el).display === 'none') return false;
+    return !onlyDismissable || !!el.querySelector('.modal-close');
+  });
+  return list[list.length - 1] || null;
+}
+
+function _focusables(root) {
+  return [...root.querySelectorAll(
+    'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),' +
+    'textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+  )].filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 || r.height > 0;
+  });
+}
+
+function _onModalShown(ov) {
+  if (ov.contains(document.activeElement)) return;   // 调用方已自行聚焦（如确认框）
+  if (!_modalOpener || !_modalOpener.isConnected) _modalOpener = document.activeElement;
+  const first = _focusables(ov)[0];
+  if (first) first.focus({ preventScroll: true });
+}
+
+function _onModalHidden() {
+  const still = topModalOverlay(false);   // 还有下层模态开着 → 焦点还给它
+  if (still) {
+    const f = _focusables(still)[0];
+    if (f) f.focus({ preventScroll: true });
+    return;
+  }
+  const o = _modalOpener;
+  _modalOpener = null;
+  if (o && o.isConnected) o.focus({ preventScroll: true });   // 归还给触发控件
+}
+
+const _modalObserver = new MutationObserver(muts => {
+  for (const m of muts) {
+    const el = m.target;
+    if (!el.classList || !el.classList.contains('modal-overlay')) continue;
+    if (getComputedStyle(el).display !== 'none') _onModalShown(el);
+    else _onModalHidden();
+  }
+});
+document.querySelectorAll('.modal-overlay').forEach(el => {
+  _modalObserver.observe(el, { attributes: true, attributeFilter: ['style'] });
+});
+
+// Tab 在模态内循环：已在模态里就首尾互跳，跑到模态外（或压根没进去）就拉回来
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return;
+  if (document.querySelector('.sc-rebind.capturing')) return;   // 快捷键捕获中让路
+  const ov = topModalOverlay(false);
+  if (!ov) return;
+  const items = _focusables(ov);
+  if (!items.length) { e.preventDefault(); return; }
+  const first = items[0], last = items[items.length - 1];
+  const inside = ov.contains(document.activeElement);
+  if (e.shiftKey) {
+    if (!inside || document.activeElement === first) { e.preventDefault(); last.focus(); }
+  } else if (!inside || document.activeElement === last) {
+    e.preventDefault(); first.focus();
+  }
+});
 
 function animateNumber(elId, target) {
   const el = document.getElementById(elId);
@@ -186,6 +263,6 @@ function comboEquals(sc, evt) {
   return k === evt.key;
 }
 
-export { apiFetch, toast, confirmAction, confirmModalResolve, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES };
+export { apiFetch, toast, confirmAction, confirmModalResolve, topModalOverlay, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES };
 
-Object.assign(window, { confirmModalResolve, toggleTheme, APP_SETTINGS, AUTH });
+Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_SETTINGS, AUTH });

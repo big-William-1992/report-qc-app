@@ -256,6 +256,32 @@ def _collect_vcruntime():
 
 _extra_binaries += _collect_vcruntime()
 
+# ── assets/ 打包白名单（2026-10 安全审查）────────────────────────────
+# 绝不能整目录打包：开发机 assets/ 里同时躺着 qc.db（账号/审计库）、
+# samples.db.bak、ris_config.json（院内 RIS 口令）、db_dump.txt（数据导出）。
+# 整目录会让本地打包（build_mac.sh / build_linux.sh / build_windows.py）把这些
+# 一起发给客户 —— RELEASE_CHECKLIST §3 明令禁止。
+_ASSETS_ALLOW = ("lexicons", "ocr_models", "rules_config.json", "app.ico")
+
+
+def _assets_datas():
+    out = []
+    for name in _ASSETS_ALLOW:
+        p = os.path.join(assets_dir, name)
+        if os.path.exists(p):
+            out.append((p, os.path.join("assets", name)))
+    try:
+        skipped = sorted(
+            n for n in os.listdir(assets_dir)
+            if n not in _ASSETS_ALLOW and os.path.isfile(os.path.join(assets_dir, n))
+        )
+        if skipped:
+            print("[report_qc.spec] 跳过 assets/ 下未列入白名单的文件: " + ", ".join(skipped))
+    except OSError:
+        pass
+    return out
+
+
 a = Analysis(
     [os.path.join(root, "desktop_app.py")],
     pathex=[root, src_dir, server_dir],
@@ -263,9 +289,10 @@ a = Analysis(
     datas=[
         (src_dir, "src"),                       # 业务模块（engine/samplelib/ris/accounts）
         (server_dir, "server"),                # FastAPI 后端（main/db/models/license_web）
-        (assets_dir, "assets"),                # 规则配置 + OCR 离线模型 + 运行期数据库
         (web_dir, "web"),                      # 前端 SPA（web/static）
-    ] + _extra_datas,
+        # assets/ 只收白名单项（规则配置 + OCR 离线模型 + 词典），
+        # 绝不整目录打包 —— 详见 _assets_datas() 上方说明
+    ] + _assets_datas() + _extra_datas,
     hiddenimports=[
         "engine", "samplelib", "ris", "accounts", "license_utils",
         "version", "log_utils", "update_check", "webbrowser",

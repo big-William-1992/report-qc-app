@@ -56,6 +56,12 @@ def setup_logging(level=logging.INFO):
     logger.setLevel(level)
     logger.propagate = False
 
+    # 已有 handler（通常由 logger._ensure_logger 安装）就复用：
+    # 两个模块同时给同一个 app.log 挂 RotatingFileHandler 会并发轮转、互相覆盖。
+    if logger.handlers:
+        _logger = logger
+        return logger
+
     fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
     try:
         fh = logging.handlers.RotatingFileHandler(
@@ -108,7 +114,7 @@ def log_quiet(where: str) -> None:
             lg = get_logger()
             if lg is not None:
                 lg.warning("silenced-exception at %s", where, exc_info=True)
-        except Exception:
+        except Exception:  # silent-except-ok: 日志模块自身的兜底，不能因写日志失败而中断业务
             pass
 
 
@@ -126,6 +132,13 @@ def install_excepthook():
             return
         logger.error("未捕获异常:\n%s",
                      "".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
+        # 结构化错误摘要（ARCHITECTURE §2.5 / CHANGELOG 承诺的错误报告）。
+        # 写盘前会做脱敏，且只落本地，不上传。
+        try:
+            import error_reporter
+            error_reporter.report_exception(exc_value, where="excepthook")
+        except Exception:  # silent-except-ok: 日志模块自身的兜底，不能因写日志失败而中断业务
+            pass
 
     sys.excepthook = _hook
 

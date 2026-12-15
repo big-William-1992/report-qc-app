@@ -1,16 +1,13 @@
-# 二进制模型与产物
+# 二进制产物 LFS 规则。
+# 注意：*.onnx **不能**进 LFS（2026-12-15 修复）——CI 的 actions/checkout 默认
+# 不拉 LFS，拿到的是指针文本，ONNXRuntime 报 INVALID_PROTOBUF；且发布用的
+# git archive 不会 smudge LFS，更新包里也会是指针，用户装完 OCR 即坏。
+# 三个 onnx 合计约 24MB，直接入库。adapters/saves 的 safetensors 保持 LFS：
+# 它们 export-ignore 不进归档，CI 也不需要真内容。
 #
-# 2026-09-30 决定：OCR 模型（assets/ocr_models/*.onnx，共约 13MB）**不进 LFS**，
-# 作为普通文件直接入库。原因（一次真实事故）：
-#   *.onnx 曾被标为 LFS 后，仓库里的 blobs 变成 131~133 字节的指针文本；
-#   而 actions/checkout 默认 lfs:false、任何没装 git-lfs 的克隆/Docker 构建
-#   拿到的也是指针 → PyInstaller 把指针当模型打进 exe，装机后「屏幕区域 OCR」
-#   静默失效（旧校验只数文件名，全程绿灯）。13MB 换掉这一整类故障是划算的。
-#   打包校验另有按字节数核对的阻断式断言（见 .github/workflows/build-windows.yml）。
-#
-# 训练权重（几百 MB）仍走 LFS —— 那才是 LFS 的正确用法。
-*.safetensors filter=lfs diff=lfs merge=lfs -text
-# 数据库与压缩产物不入库（见 .gitignore），此处仅兜底防误提交。
+# 2026-09-30 决定（与上一条同一结论，保留事故记录）：OCR 模型曾是 LFS 指针文本，
+# PyInstaller 把指针当模型打进 exe，装机后「屏幕区域 OCR」静默失效。
+# 打包校验另有按字节数核对的阻断式断言（见 .github/workflows/build-windows.yml）。
 *.db filter=lfs diff=lfs merge=lfs -text
 *.zip filter=lfs diff=lfs merge=lfs -text
 # 统一换行（Windows 构建环境友好）
@@ -27,3 +24,10 @@
 *.yaml text eol=lf
 # Windows 批处理必须 CRLF（LF 会导致 cmd 解析异常/标签跳转错乱）
 *.bat text eol=crlf
+*.safetensors filter=lfs diff=lfs merge=lfs -text
+# 训练产物不进归档导出（git archive / GitHub ZIP / 更新包）：
+# adapters/ + saves/ 合计约 339MB，且运行期只在用户把 adapter_path 指向本地
+# LoRA 时才用得到——不该随每次发版重下，更新时也不该被安装器删掉
+# （src/auto_updater.py 的 EXCLUDE 已同步排除这两个目录）。
+adapters/ export-ignore
+saves/ export-ignore

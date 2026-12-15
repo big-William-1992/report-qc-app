@@ -14,6 +14,8 @@ from fastapi import APIRouter, Header, HTTPException, Depends, Request
 from pydantic import BaseModel, Field
 
 from server.deps import _envelope, _run_qc, _queue_add_text
+from server.security import require_license_active
+import accounts
 import samplelib
 import engine
 
@@ -68,6 +70,10 @@ class PushReportJSON(BaseModel):
     exam_id: str = Field(default="", description="检查号/影像号")
     exam_date: str = Field(default="", description="检查日期（ISO 格式）")
     source: str = Field(default="PACS推送", description="来源标识")
+    # 责任归属（2026-12）：报告医师/审核医师（工号或姓名），服务端解析成工号后
+    # 样本记在该医生名下；解析不出时仍记 "push-api"（不伪造归属）
+    report_doctor: str = Field(default="", description="报告医师（工号或姓名）")
+    reviewer: str = Field(default="", description="审核医师（工号或姓名）")
 
     # 兼容常见别名：description/findings → 影像描述；impression/conclusion → 影像诊断
     @classmethod
@@ -177,6 +183,9 @@ def _parse_xml_report(body: str) -> dict:
 async def push_report(
     request: Request,
     api_key: str = Depends(_require_push_api_key),
+    # 2026-10 安全审查：PACS/RIS 推送同样是「产生数据」的写接口，
+    # 必须与其它写接口一样受授权门约束 —— 否则试用到期后仍可无限质控+入库。
+    _licensed: bool = Depends(require_license_active),
 ):
     """接收 PACS/RIS 推送的报告，自动完成质控、入库、入待质控队列。
 
@@ -261,9 +270,16 @@ async def push_report(
                 span=tuple(f.get("span", (-1, -1))),
                 suggestion=f.get("suggestion", ""),
             ))
+        # 责任归属（2026-12）：推送带报告医师/审核医师时归属到该医生，
+        # 解析不出（院内系统给的名字不在账号表里）仍记 "push-api"
+        doctor_raw = (data.get("report_doctor") or "").strip()
+        reviewer_raw = (data.get("reviewer") or "").strip()
+        owner = (accounts.resolve_emp_id(doctor_raw)
+                 or accounts.resolve_emp_id(reviewer_raw)
+                 or "push-api")
         samplelib.save_sample(
             report_text, meta, findings, qc_result.get("score") or {},
-            anonymize=False, user_id="push-api",
+            anonymize=False, user_id=owner,
         )
     except Exception as exc:
         # 入库失败不丢报告，返回警告但保持 200

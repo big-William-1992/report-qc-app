@@ -39,15 +39,48 @@ from server import main  # noqa: E402
 set_test_db(os.path.join(_TMP, "auth.db"), _APPDATA)
 
 
+def _wipe_tables(path):
+    """文件被占用删不掉时（Windows 文件锁），打开库清空全部表，隔离等价。"""
+    import sqlite3
+    conn = sqlite3.connect(path, timeout=10)
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        for (name,) in cur.fetchall():
+            if not name.startswith("sqlite_"):
+                # 表名来自 sqlite_master 查询结果，非外部输入
+                cur.execute('DROP TABLE IF EXISTS "%s"' % name)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _fresh_db():
     """首个用例类清库。"""
     p = os.path.join(_TMP, "auth.db")
-    if os.path.exists(p):
-        os.remove(p)
+    # 先附属文件后主文件：若主文件删掉而 WAL 残留，新库会被旧 WAL 污染。
+    removed = True
+    for target in (p + "-wal", p + "-shm", p):
+        if not os.path.exists(target):
+            continue
+        try:
+            os.remove(target)
+        except OSError:
+            removed = False
+            break
+    if not removed and os.path.exists(p):
+        _wipe_tables(p)
     for f in os.listdir(_APPDATA):
         fp = os.path.join(_APPDATA, f)
         if os.path.isfile(fp):
-            os.remove(fp)
+            try:
+                os.remove(fp)
+            except OSError:
+                pass
+    # 删完文件必须**重新绑定并建表**：连接池里可能还握着上一个 inode 的句柄，
+    # 只删文件的话后续读写会落到「已被 unlink 的幽灵库」上 —— 表现为
+    # 建账号返回错误、登录拿不到 data（此前只有本文件单独跑才碰不到）。
+    set_test_db(p, _APPDATA)
 
 
 class _AuthBase(unittest.TestCase):
@@ -81,8 +114,12 @@ class _AuthBase(unittest.TestCase):
         cls.tok_admin, cls.tok_doc = _AuthBase.tok_admin, _AuthBase.tok_doc
 
     def setUp(self):
-        """每个用例前清除限流状态，保证测试隔离。"""
+        """每个用例前清除限流状态与 Cookie，保证测试隔离。"""
         main._LOGIN_FAIL.clear()
+        # 2026-10：登录会下发 httpOnly 会话 Cookie，TestClient 会自动携带。
+        # 「无 token / 无效 token」用例必须从干净 Cookie 开始，否则会被上一条
+        # 登录用例留下的 Cookie 认证成已登录用户。
+        self.c.cookies.clear()
 
 
 class TestLoginRateLimit(_AuthBase):
@@ -198,6 +235,35 @@ class TestTokenValidation(_AuthBase):
         r = self.c.post("/api/v1/accounts/D001/password",
                         json={"password": "newpass1"}, headers=self.HD)
         self.assertEqual(r.status_code, 403)
+
+
+class TestCookieAuth(_AuthBase):
+    """httpOnly 会话 Cookie（2026-10：前端不再把 token 写 localStorage）。"""
+
+    def test_login_sets_httponly_cookie(self):
+        r = self.c.post("/api/v1/accounts/login",
+                        json={"emp_id": "D001", "password": "docpass1"})
+        self.assertTrue(r.json()["ok"])
+        set_cookie = r.headers.get("set-cookie", "")
+        self.assertIn("xy_token=", set_cookie)
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("SameSite=strict", set_cookie.replace("samesite", "SameSite"))
+
+    def test_cookie_alone_authenticates(self):
+        """不带 Authorization，仅凭 Cookie 也应通过鉴权。"""
+        self.c.post("/api/v1/accounts/login",
+                    json={"emp_id": "D001", "password": "docpass1"})
+        r = self.c.get("/api/v1/accounts/me")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["data"]["emp_id"], "D001")
+
+    def test_logout_clears_cookie(self):
+        self.c.post("/api/v1/accounts/login",
+                    json={"emp_id": "D001", "password": "docpass1"})
+        r = self.c.post("/api/v1/accounts/logout")
+        self.assertTrue(r.json()["ok"])
+        r = self.c.get("/api/v1/accounts/me")
+        self.assertEqual(r.status_code, 401, "退出后 Cookie 必须失效")
 
 
 class TestAuditLog(_AuthBase):

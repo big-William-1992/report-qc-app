@@ -1,4 +1,4 @@
-import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH } from "./core.js";
+import { toast, apiFetch, escapeHtml, confirmAction, APP_SETTINGS, AUTH } from "./core.js";
 import { switchPage, loadUsers } from "./shell.js";
 
 // ==================== 账号 / 授权（启动闸门） ====================
@@ -51,7 +51,7 @@ async function gateCreate() {
   const pwd   = document.getElementById('gaPwd').value;
   const pwd2  = document.getElementById('gaPwd2').value;
   if (!empId) return setGateErr('gaErr', '请输入工号');
-  if (pwd.length < 6) return setGateErr('gaErr', '密码至少 6 位');
+  if (pwd.length < 8) return setGateErr('gaErr', '密码至少 8 位，且需含字母和数字');
   if (pwd !== pwd2) return setGateErr('gaErr', '两次密码不一致');
   try {
     // 登录页自助注册走 /accounts/register（始终 doctor、注册后回登录页）；
@@ -70,9 +70,10 @@ async function gateCreate() {
       setGateErr('glErr', d.message || '注册成功，请用新账号登录');
       return;
     }
-    AUTH.token = d.data.token; AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
+    // 令牌已由服务端写入 httpOnly Cookie，前端不再保存
+    AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
     AUTH.role  = d.data.role || 'doctor';
-    localStorage.setItem('xy-token', AUTH.token);
+    localStorage.removeItem('xy-token');
     localStorage.setItem('xy-emp', AUTH.empId);
     localStorage.setItem('xy-name', AUTH.name);
     localStorage.setItem('xy-role', AUTH.role);
@@ -117,7 +118,7 @@ async function gateChangePwd() {
   const newPwd = document.getElementById('gpNew').value;
   const newPwd2 = document.getElementById('gpNew2').value;
   if (!empId || !oldPwd) return setGateErr('gpErr', '请输入工号和旧密码');
-  if (newPwd.length < 6) return setGateErr('gpErr', '新密码至少 6 位');
+  if (newPwd.length < 8) return setGateErr('gpErr', '新密码至少 8 位，且需含字母和数字');
   if (newPwd !== newPwd2) return setGateErr('gpErr', '两次新密码不一致');
   try {
     const res = await apiFetch('/api/v1/accounts/change-password', {
@@ -143,9 +144,10 @@ async function gateLogin() {
     });
     const d = await res.json();
     if (!d.ok) throw new Error(d.message || '登录失败');
-    AUTH.token = d.data.token; AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
+    // 令牌已由服务端写入 httpOnly Cookie，前端不再保存
+    AUTH.empId = d.data.emp_id; AUTH.name = d.data.name || '';
     AUTH.role  = d.data.role || 'doctor';
-    localStorage.setItem('xy-token', AUTH.token);
+    localStorage.removeItem('xy-token');
     localStorage.setItem('xy-emp', AUTH.empId);
     localStorage.setItem('xy-name', AUTH.name);
     localStorage.setItem('xy-role', AUTH.role);
@@ -168,6 +170,82 @@ async function gateActivate() {
   } catch (e) { setGateErr('gActErr', e.message); }
 }
 
+// ==================== 无操作自动锁定（医院审计要求） ====================
+// 会话 Cookie 有效期 24h，医生离开工位后任何人都能在其窗口里继续质控，
+// 记录还会记在原账号名下。这里按「无键鼠/触摸操作」计时，超时后盖一层
+// 独立解锁模态（不用启动闸门，避免暴露注册/改密/激活入口）。
+let _idleTimer = null;
+let _idleLocked = false;
+
+function _idleLockMinutes() {
+  const v = Number(APP_SETTINGS && APP_SETTINGS.idle_lock_min);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+function _armIdleTimer() {
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  const min = _idleLockMinutes();
+  if (!min || !AUTH.empId || _idleLocked) return;
+  _idleTimer = setTimeout(lockSession, min * 60 * 1000);
+}
+
+function _resetIdleOnActivity() {
+  // 锁定态下不重新计时：必须解锁成功后才恢复
+  if (_idleLocked) return;
+  _armIdleTimer();
+}
+
+function lockSession() {
+  if (_idleLocked || !AUTH.empId) return;
+  _idleLocked = true;
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  const emp = document.getElementById('lockEmpId');
+  if (emp) emp.value = AUTH.empId;
+  const pwd = document.getElementById('lockPwd');
+  if (pwd) pwd.value = '';
+  setGateErr('lockErr', '');
+  const hint = document.getElementById('lockHint');
+  if (hint) hint.textContent = `长时间无操作，已自动锁定（${_idleLockMinutes()} 分钟）。请输入密码继续。`;
+  const m = document.getElementById('lockModal');
+  if (m) m.style.display = 'flex';
+  if (pwd) setTimeout(() => pwd.focus(), 50);
+  // 桌面壳：锁定同时最小化，避免患者信息停留在屏幕上被路过者看到
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.minimize_app)
+      window.pywebview.api.minimize_app().catch(function () {});
+  } catch (e) { /* 浏览器环境无桥 */ }
+}
+
+async function unlockSession() {
+  setGateErr('lockErr', '');
+  const empId = document.getElementById('lockEmpId').value.trim();
+  const pwd = document.getElementById('lockPwd').value;
+  if (!pwd) return setGateErr('lockErr', '请输入密码');
+  try {
+    const res = await apiFetch('/api/v1/accounts/login', {
+      method: 'POST',
+      body: JSON.stringify({ emp_id: empId, password: pwd, unlock: true })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '解锁失败');
+    document.getElementById('lockPwd').value = '';
+    document.getElementById('lockModal').style.display = 'none';
+    _idleLocked = false;
+    _armIdleTimer();
+    toast('已解锁', 'success');
+  } catch (e) { setGateErr('lockErr', e.message); }
+}
+
+// 活动信号：键鼠/触摸/滚轮都把计时器重置（滚动事件用 passive，不阻塞滚动）
+['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
+  document.addEventListener(ev, _resetIdleOnActivity, { passive: true });
+});
+// 切回窗口时立即检查一次：休眠/锁屏期间 setTimeout 可能被浏览器节流，
+// 回来时不该还停在「已登录」状态
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'visible' && _idleLocked) lockSession();
+});
+
 function enterApp(status) {
   showGate(false);
   window.LICENSE_STATUS = status || window.LICENSE_STATUS;
@@ -175,6 +253,9 @@ function enterApp(status) {
   refreshUserUI();
   updateTrialBanner(window.LICENSE_STATUS);
   refreshFeedbackBadge();  // 登录后立即刷新反馈待审徽章
+  _idleLocked = false;
+  document.getElementById('lockModal').style.display = 'none';
+  _armIdleTimer();          // 进入工作台即开始无操作计时
   // 动态填充版本号到侧边栏
   if (typeof loadChangelog === 'function') loadChangelog();
 }
@@ -217,6 +298,8 @@ function refreshUserUI() {
   if (AUTH.empId) {
     const u = document.getElementById('mUser'); if (u) u.value = AUTH.empId;
     if (APP_SETTINGS) APP_SETTINGS.emp_id = AUTH.empId;
+    _startAutoUpdateCheck();   // 已进入工作台：启动时查一次，之后每 24h 复查
+    _armIdleTimer();           // 跟随最新 idle_lock_min 重新计时（设置页保存后即时生效）
   }
 }
 
@@ -255,11 +338,20 @@ async function bootstrapGate() {
     maybeShowOnboarding();
     return;
   }
-  // 已有登录态：跳过登录步骤直接进入
-  if (AUTH.token && status.account_count > 0) {
-    showGate(false); refreshUserUI(); applyRoleUI(); updateTrialBanner(status);
-    maybeShowOnboarding();
-    return;
+  // 已有登录态：Cookie 是 httpOnly 的，JS 读不到，必须问服务端「我是谁」
+  if (status.account_count > 0) {
+    try {
+      const r = await apiFetch('/api/v1/accounts/me');
+      const me = await r.json();
+      if (me && me.ok && me.data) {
+        AUTH.empId = me.data.emp_id || AUTH.empId;
+        AUTH.name = me.data.name || AUTH.name;
+        AUTH.role = me.data.role || AUTH.role;
+        showGate(false); refreshUserUI(); applyRoleUI(); updateTrialBanner(status);
+        maybeShowOnboarding();
+        return;
+      }
+    } catch (e) { /* 未登录或 Cookie 失效 → 继续走登录闸门 */ }
   }
   showGate(true);
   if (!status.disclaimer_accepted) { gateShow('disclaimer'); loadDisclaimer(); return; }
@@ -354,11 +446,16 @@ document.addEventListener('click', () => {
   if (m) m.style.display = 'none';
 });
 
-function logout() {
+async function logout() {
+  if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+  _idleLocked = false;
+  // 会话令牌在 httpOnly Cookie 里，必须让服务端清除
+  try { await apiFetch('/api/v1/accounts/logout', { method: 'POST' }); } catch (e) { /* 忽略 */ }
   localStorage.removeItem('xy-token');
   localStorage.removeItem('xy-emp');
   localStorage.removeItem('xy-name');
-  AUTH.token = ''; AUTH.empId = ''; AUTH.name = '';
+  localStorage.removeItem('xy-role');
+  AUTH.token = ''; AUTH.empId = ''; AUTH.name = ''; AUTH.role = '';
   location.reload();
 }
 function openActivateFromSettings() {
@@ -406,22 +503,219 @@ async function submitFeedback() {
   } catch (e) { document.getElementById('fbErr').textContent = e.message; }
 }
 
-// ==================== 检查更新（2026-09-12 商业化） ====================
+// ==================== 检查更新 / 下载 / 安装（2026-12 闭环） ====================
+// 后端三段式：/update/check 报有无新版 → /update/download 后台拉包并做
+// fail-closed 校验（.sha256 + .sig）→ /update/install 起独立安装进程并重启。
+let _updPoll = null;
+
 async function checkForUpdate() {
   const btn = document.getElementById('updateCheckBtn');
   if (btn) btn.disabled = true;
   try {
-    const res = await apiFetch('/api/v1/version');
+    const res = await apiFetch('/api/v1/update/check');
     const d = await res.json();
-    if (d.ok) {
-      toast('当前版本 v' + d.data.version + '（已是最新版）', 'success');
+    if (!d.ok) throw new Error(d.message || '检查失败');
+    const info = d.data || {};
+    localStorage.setItem(_UPD_CHECK_KEY, String(Date.now()));   // 手动查过，24h 内不再自动查
+    if (info.status === 'update') {
+      openUpdateModal(info);
+    } else if (info.status === 'latest') {
+      toast('已是最新版本', 'success');
     } else {
-      toast('当前版本 v' + (d.data.version || '未知'), 'info');
+      toast(info.message || '无法判断版本（当前为开发/源码版本）', 'info');
     }
   } catch (e) {
     toast('检查更新失败：' + e.message, 'error');
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+// ── 自动检查（VERSION_LIFECYCLE §5 更新流程第 1 步：启动时 + 每 24 小时）──
+// 此前只有设置页的手动按钮，文档承诺的定时检查一直没实现。
+// 规则：成功 → 24h 内不重复请求；失败 → 也写时间戳但只退避 1h（否则服务端
+// 不可达时每次启动都会重打一次请求，医院多机同出口会白烧配额）；失败一律
+// 静默——自动检查不该打扰用户，只有手动点「检查更新」才报错。
+// 存储格式 {t, ok}；旧格式纯数字时间戳仅在成功时写过，按成功处理（24h）。
+const _UPD_CHECK_KEY = 'xy-update-last-check';
+const _UPD_CHECK_MS = 24 * 60 * 60 * 1000;
+const _UPD_RETRY_MS = 60 * 60 * 1000;
+let _updTimer = null;
+
+function _updCheckDue() {
+  const raw = localStorage.getItem(_UPD_CHECK_KEY) || '';
+  let last = 0;
+  let ok = true;
+  if (raw.charAt(0) === '{') {
+    try {
+      const o = JSON.parse(raw);
+      last = o.t || 0;
+      ok = o.ok !== false;
+    } catch (e) {
+      last = parseInt(raw, 10) || 0;
+    }
+  } else {
+    last = parseInt(raw, 10) || 0;
+  }
+  return Date.now() - last >= (ok ? _UPD_CHECK_MS : _UPD_RETRY_MS);
+}
+
+function _markUpdCheck(ok) {
+  localStorage.setItem(_UPD_CHECK_KEY, JSON.stringify({ t: Date.now(), ok: !!ok }));
+}
+
+async function autoCheckUpdate() {
+  if (!AUTH.empId || !_updCheckDue()) return false;
+  const ov = document.getElementById('onboardingOverlay');
+  if (ov && getComputedStyle(ov).display !== 'none') return false;  // 让路给首次引导，不写时间戳
+  try {
+    const res = await apiFetch('/api/v1/update/check');
+    const d = await res.json();
+    if (!d || !d.ok) {
+      _markUpdCheck(false);
+      return false;
+    }
+    _markUpdCheck(true);
+    if ((d.data || {}).status === 'update') openUpdateModal(d.data);
+    return true;
+  } catch (e) {
+    _markUpdCheck(false);
+    return false;
+  }
+}
+
+function _startAutoUpdateCheck() {
+  if (_updTimer) return;
+  _updTimer = setInterval(autoCheckUpdate, _UPD_CHECK_MS);
+  autoCheckUpdate();
+}
+
+function openUpdateModal(info) {
+  _setUpdErr('');
+  document.getElementById('updTitle').textContent = '发现新版本';
+  document.getElementById('updMsg').textContent = info.message || '有可用更新。';
+  document.getElementById('updProgressWrap').style.display = 'none';
+  document.getElementById('updBar').style.width = '0%';
+  const act = document.getElementById('updActionBtn');
+  act.style.display = '';
+  act.disabled = false;
+  act.textContent = '⬇ 下载更新';
+  act.onclick = startUpdateDownload;
+  const closeBtn = document.getElementById('updCloseBtn');
+  closeBtn.disabled = false;
+  closeBtn.textContent = '关闭';
+  document.getElementById('updateModal').style.display = 'flex';
+}
+
+function closeUpdateModal() {
+  if (_updPoll) { clearInterval(_updPoll); _updPoll = null; }
+  document.getElementById('updateModal').style.display = 'none';
+}
+
+function _setUpdErr(msg) {
+  const el = document.getElementById('updErr');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.style.display = msg ? 'block' : 'none';
+}
+
+async function startUpdateDownload() {
+  const act = document.getElementById('updActionBtn');
+  act.disabled = true;
+  act.textContent = '下载中…';
+  _setUpdErr('');
+  document.getElementById('updProgressWrap').style.display = 'block';
+  try {
+    const res = await apiFetch('/api/v1/update/download', { method: 'POST' });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '开始下载失败');
+    _renderUpdProgress(d.data);
+    if (_updPoll) clearInterval(_updPoll);
+    _updPoll = setInterval(_pollUpdateProgress, 800);
+  } catch (e) {
+    act.disabled = false;
+    act.textContent = '⬇ 下载更新';
+    _setUpdErr(e.message);
+  }
+}
+
+function _renderUpdProgress(st) {
+  if (!st) return;
+  const bar = document.getElementById('updBar');
+  const status = document.getElementById('updStatus');
+  const mb = b => (b / 1048576).toFixed(1);
+  if (st.state === 'downloading') {
+    const pct = st.total > 0 ? Math.min(100, Math.round(st.done * 100 / st.total)) : 0;
+    bar.style.width = pct + '%';
+    status.textContent = st.total > 0
+      ? `下载中 ${pct}%（${mb(st.done)} / ${mb(st.total)} MB）`
+      : `下载中… ${mb(st.done)} MB`;
+  } else if (st.state === 'ready') {
+    bar.style.width = '100%';
+    status.textContent = '下载完成，签名校验通过';
+  } else if (st.state === 'error') {
+    status.textContent = '下载或校验失败';
+  }
+}
+
+async function _pollUpdateProgress() {
+  try {
+    const res = await apiFetch('/api/v1/update/progress');
+    const d = await res.json();
+    if (!d.ok) return;
+    const st = d.data || {};
+    _renderUpdProgress(st);
+    if (st.state === 'ready') {
+      if (_updPoll) { clearInterval(_updPoll); _updPoll = null; }
+      _onUpdateReady();
+    } else if (st.state === 'error') {
+      if (_updPoll) { clearInterval(_updPoll); _updPoll = null; }
+      _setUpdErr(st.error || '更新失败');
+      const act = document.getElementById('updActionBtn');
+      act.disabled = false;
+      act.textContent = '重试下载';
+      act.onclick = startUpdateDownload;
+    }
+  } catch (e) { /* 单次轮询失败不打断流程 */ }
+}
+
+function _onUpdateReady() {
+  document.getElementById('updTitle').textContent = '更新已就绪';
+  document.getElementById('updMsg').textContent =
+    '更新包已下载并通过签名校验。\n点击「安装并重启」后，程序会退出、替换文件并自动重新打开（约 10 秒）。';
+  const act = document.getElementById('updActionBtn');
+  act.style.display = '';
+  act.disabled = false;
+  act.textContent = '🔄 安装并重启';
+  act.onclick = startUpdateInstall;
+}
+
+async function startUpdateInstall() {
+  if (AUTH.role !== 'admin') {
+    _setUpdErr('需要管理员账号才能执行安装（这是机器级操作）。');
+    return;
+  }
+  const ok = await confirmAction('安装更新',
+    '程序将退出并自动重启以完成更新，确定继续？', false, '安装并重启');
+  if (!ok) return;
+  const act = document.getElementById('updActionBtn');
+  act.disabled = true;
+  act.textContent = '启动安装…';
+  try {
+    const res = await apiFetch('/api/v1/update/install', { method: 'POST' });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '启动安装失败');
+    document.getElementById('updMsg').textContent =
+      d.message || '更新已开始，程序即将退出并重启。';
+    document.getElementById('updProgressWrap').style.display = 'none';
+    act.style.display = 'none';
+    const closeBtn = document.getElementById('updCloseBtn');
+    closeBtn.disabled = true;
+    closeBtn.textContent = '正在重启…';
+  } catch (e) {
+    act.disabled = false;
+    act.textContent = '🔄 安装并重启';
+    _setUpdErr(e.message);
   }
 }
 
@@ -487,4 +781,10 @@ async function loadChangelog() {
 
 export { bootstrapGate };
 
-Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, refreshLicenseInfo, loadChangelog });
+Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, lockSession, unlockSession, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, openUpdateModal, closeUpdateModal, startUpdateDownload, startUpdateInstall, refreshLicenseInfo, loadChangelog });
+
+// 启动闸门（首次运行必须走到：免责 → 建号/登录）。
+// app.bundle.js 只拼接 modules/*.js，带不进 app.js 里的 `bootstrapGate();`，
+// 此前启动调用整体丢失 → 全新安装直接落进工作台且「未登录」，闸门永远不出现。
+// auth.js 在 MODULE_ORDER 中最后，脚本又位于 body 末尾，DOM 已就绪。
+bootstrapGate();

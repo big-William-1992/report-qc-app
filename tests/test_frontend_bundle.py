@@ -1,36 +1,25 @@
-"""
-test_frontend_bundle.py — 前端 bundle 有效性 / 同步性守卫（2026-09-30 审计新增）
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""前端产物门禁：模块语法 + bundle 同步 + 真解析。
 
-背景（**本轮最严重的事故**）：`index.html` 以**经典脚本**方式加载
-`js/app.bundle.js`（无 type="module"，因为桌面应用要在 file:// 与 http:// 两条
-路径下都能加载）。v4.3.6 的 `d73e2b9` 重新生成 bundle 时忘了剥掉顶层
-`import`/`export`，于是浏览器解析直接 `SyntaxError: Unexpected token 'export'`：
-
-    → 整个 SPA 的 JS 一行都不执行（登录闸门、按钮、渲染全废）
-    → 但 HTTP 仍是 200、所有后端测试全绿、pytest 毫无察觉
-
-本文件把「bundle 必须是合法经典脚本」+「必须与 modules/ 同步」钉死；
-`node` 可用时再做一次真正的语法解析（最接近浏览器的判定）。
+背景（2026-12）：shell.js 曾把语句写进模板字面量，产生未闭合反引号，
+app.bundle.js 整体 SyntaxError → SPA 白屏。tools/rebuild_bundle.py 的正则
+校验（import/export 残留、顶层重复声明）查不出这种错误，测试也全绿，
+直到用 node 才发现。这里把「真解析」补进测试，杜绝再次带病发布。
 """
 import os
 import re
 import shutil
 import subprocess
-
 import sys
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from conftest import subprocess_env  # noqa: E402
-
-
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_JS = os.path.join(_ROOT, "web", "static", "js")
-_BUNDLE = os.path.join(_JS, "app.bundle.js")
+_MODULES = os.path.join(_ROOT, "web", "static", "js", "modules")
+_BUNDLE = os.path.join(_ROOT, "web", "static", "js", "app.bundle.js")
 _INDEX = os.path.join(_ROOT, "web", "static", "index.html")
-
-sys.path.insert(0, os.path.join(_ROOT, "tools"))
+_NODE = shutil.which("node")
 
 
 def _bundle_text() -> str:
@@ -53,31 +42,107 @@ def test_bundle_has_no_top_level_import_export():
     assert not bad, (
         "app.bundle.js 含顶层 import/export，浏览器会 SyntaxError 导致整个前端不执行：\n"
         + "\n".join(bad[:5])
-        + "\n修复：python3 tools/build_bundle.py")
+        + "\n修复：python3 tools/rebuild_bundle.py")
+
+
+def _node_check(path):
+    r = subprocess.run([_NODE, "--check", path],
+                       capture_output=True, text=True, timeout=60)
+    return r.returncode, (r.stderr or r.stdout or "").strip()
 
 
 def test_bundle_in_sync_with_modules():
-    """bundle 必须由 modules/*.js 生成（改了模块忘了打包 = 改动不生效）。"""
-    import build_bundle  # tools/build_bundle.py
-
-    want = build_bundle.build_bundle_text()
-    norm = lambda s: [ln.rstrip() for ln in s.splitlines() if ln.strip()]
-    assert norm(_bundle_text()) == norm(want), (
-        "app.bundle.js 与 modules/*.js 不同步。修复：python3 tools/build_bundle.py")
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="未安装 node")
-def test_bundle_parses_as_classic_script():
-    """最接近浏览器的判定：node 按脚本解析 bundle 必须通过。"""
-    r = subprocess.run(["node", "--check", _BUNDLE],
-                       capture_output=True, text=True, timeout=60)
+    """modules/*.js 改了必须重新跑 tools/rebuild_bundle.py。"""
+    r = subprocess.run(
+        [sys.executable, os.path.join(_ROOT, "tools", "rebuild_bundle.py"),
+         "--check"],
+        capture_output=True, text=True, cwd=_ROOT, timeout=120)
     assert r.returncode == 0, (
-        f"app.bundle.js 不是合法经典脚本：\n{(r.stderr or '')[:600]}\n"
-        "修复：python3 tools/build_bundle.py")
+        f"bundle 与模块不同步或校验失败：\n{r.stdout}\n{r.stderr}")
 
 
-def test_build_script_check_mode_passes():
-    """打包脚本自带的 --check 必须通过（CI/本地一条命令即可自检）。"""
-    r = subprocess.run([sys.executable, os.path.join(_ROOT, "tools", "build_bundle.py"),
-                        "--check"], capture_output=True, text=True, timeout=60, env=subprocess_env())
-    assert r.returncode == 0, r.stdout + r.stderr
+@pytest.mark.skipif(not _NODE, reason="本机无 node，跳过 JS 语法解析")
+def test_every_module_parses():
+    failures = []
+    for name in sorted(os.listdir(_MODULES)):
+        if not name.endswith(".js"):
+            continue
+        rc, err = _node_check(os.path.join(_MODULES, name))
+        if rc != 0:
+            failures.append(f"{name}:\n{err}")
+    assert not failures, "模块存在语法错误：\n" + "\n".join(failures)
+
+
+@pytest.mark.skipif(not _NODE, reason="本机无 node，跳过 JS 语法解析")
+def test_bundle_parses():
+    """整包必须能被当成经典脚本解析（AGENTS.md §1：不能是 ES 模块）。"""
+    assert os.path.isfile(_BUNDLE), "缺少 app.bundle.js"
+    rc, err = _node_check(_BUNDLE)
+    assert rc == 0, f"app.bundle.js 语法错误：\n{err}"
+
+
+@pytest.mark.skipif(not _NODE, reason="本机无 node，跳过 JS 语法解析")
+def test_bundle_has_no_module_syntax():
+    """产物必须是经典脚本：file:// 下 ES 模块会被 CORS 拦截。"""
+    text = open(_BUNDLE, encoding="utf-8").read()
+    for i, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        assert not (s.startswith("import ") or s.startswith("export ")), \
+            f"第 {i} 行残留模块语法：{s[:80]}"
+
+
+def test_bundle_runs_startup_gate():
+    """bundle 必须在顶层调用 bootstrapGate()。
+
+    启动调用原本只写在 app.js 里，而 app.js 不参与打包 → 调用整体丢失：
+    全新安装直接落进工作台且显示「未登录」，免责声明/建号闸门永远不出现。
+    这里按「顶格（无缩进）的调用」断言，排除 gateAccept 内部那次调用。
+    """
+    lines = open(_BUNDLE, encoding="utf-8").read().splitlines()
+    calls = [i for i, line in enumerate(lines, 1) if line == "bootstrapGate();"]
+    assert calls, "app.bundle.js 顶层缺少启动调用 bootstrapGate();"
+
+
+def test_bundle_auto_update_check_wiring():
+    """启动时 + 每 24h 自动检查更新必须接线（VERSION_LIFECYCLE §5 第 1 步）。
+
+    此前只有设置页的手动按钮，文档承诺的定时检查一直没实现。
+    """
+    text = open(_BUNDLE, encoding="utf-8").read()
+    assert "setInterval(autoCheckUpdate," in text, "缺少 24h 定时复查"
+    assert "xy-update-last-check" in text, "缺少 24h 去重时间戳"
+    assert "if (!AUTH.empId || !_updCheckDue()) return false;" in text, \
+        "自动检查缺少登录态 / 24h 节流守卫"
+    assert "_startAutoUpdateCheck();" in text, "未在 refreshUserUI 接入自动检查"
+
+
+def test_auto_update_check_failure_backoff():
+    """自动检查失败必须写时间戳并退避 1h（不是每次启动都重试）。
+
+    2026-12-15 前失败路径不写时间戳 → 服务端不可达时每个工作台会话启动
+    都会重打 /update/check，医院多机同出口会白烧 GitHub 配额。
+    成功仍走 24h 窗口；旧格式纯数字时间戳按成功处理（迁移兼容）。
+    """
+    text = open(_BUNDLE, encoding="utf-8").read()
+    assert "_UPD_RETRY_MS" in text, "缺少失败退避窗口常量"
+    assert "_markUpdCheck(false)" in text, "失败路径未写时间戳"
+    assert text.count("_markUpdCheck(false)") >= 2, \
+        "http 错误与网络异常两条失败路径都要退避"
+    assert "_markUpdCheck(true)" in text, "成功路径未写时间戳"
+    assert "o.ok !== false" in text, "缺少旧格式时间戳的迁移兼容"
+    assert "ok ? _UPD_CHECK_MS : _UPD_RETRY_MS" in text, \
+        "成功/失败必须使用不同复查窗口"
+
+
+def test_modal_keyboard_contract():
+    """模态键盘契约：Esc 关任意可关闭模态 + Tab 焦点陷阱 + 焦点归还。
+
+    原先 Esc 只认 OCR/确认框（设置、规则、导出、样本、更新都关不掉），
+    且打开模态时焦点留在底层页面，Tab 会跳进被遮住的内容。
+    """
+    text = open(_BUNDLE, encoding="utf-8").read()
+    assert "key !== 'Tab'" in text, "缺少 Tab 焦点陷阱"
+    assert "topModalOverlay(true)" in text, "Esc 未走通用模态关闭"
+    assert "_modalObserver" in text, "缺少模态开/关的焦点观察器"
+    assert ".sc-rebind.capturing" in text, "快捷键捕获时焦点陷阱未让路"
+    assert "function topModalOverlay(" in text, "topModalOverlay 未打进产物"

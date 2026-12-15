@@ -44,7 +44,7 @@ def two_users():
         c.post("/api/v1/license/disclaimer", json={})
         c.post("/api/v1/accounts", json={"emp_id": "docA",
                                          "password": "pass-word-1", "name": "docA"})
-        accounts.create_account("docB", "pass-word-1", role="user")
+        accounts.create_account("docB", "pass-word-1", role="doctor")
 
         from server.core import SessionLocal
         from server.models import Sample
@@ -62,9 +62,20 @@ def two_users():
         yield c
 
 
+def _bearer(emp: str) -> dict:
+    """用 Bearer token 认证。
+
+    ⚠️ 不要用 `X-Emp-Id` 头：2026-09-30 安全加固后，本机免令牌通道要求
+    client.host 是回环地址。TestClient 的 host 是 "testclient"（非回环），
+    因此 X-Emp-Id 会被拒绝，端点退回 "local"（= 全量可见），测试反而测不出越权。
+    """
+    from server.security import make_token
+    return {"Authorization": f"Bearer {make_token(emp)}"}
+
+
 def test_export_data_does_not_leak_other_users_samples(two_users):
     """普通医生的 /export/data 只能含本人样本（回归：此前返回全表）。"""
-    r = two_users.get("/api/v1/export/data", headers={"X-Emp-Id": "docB"})
+    r = two_users.get("/api/v1/export/data", headers=_bearer("docB"))
     assert r.status_code == 200, r.text[:200]
     patients = [x["patient"] for x in r.json().get("samples", [])]
     assert not any("张三" in (p or "") for p in patients), (
@@ -78,7 +89,7 @@ def test_export_data_does_not_leak_other_users_samples(two_users):
 def test_samples_list_and_export_agree_on_scope(two_users):
     """/samples 与 /export/data 的可见范围必须一致（防两处各写一套隔离）。"""
     c = two_users
-    h = {"X-Emp-Id": "docB"}
+    h = _bearer("docB")
     listed = c.get("/api/v1/samples", headers=h).json().get("data")
     items = listed.get("items") if isinstance(listed, dict) else listed
     exported = c.get("/api/v1/export/data", headers=h).json().get("samples", [])
@@ -94,7 +105,7 @@ def test_feedback_export_is_user_scoped(two_users):
             "user_id": "docA"})
     record({"feedback_type": "missed", "report_text": "B医生的报告正文",
             "user_id": "docB"})
-    r = two_users.get("/api/v1/feedback/export", headers={"X-Emp-Id": "docB"})
+    r = two_users.get("/api/v1/feedback/export", headers=_bearer("docB"))
     assert r.status_code == 200, r.text[:200]
     assert "A医生的报告正文" not in r.text, "越权泄露他人反馈原文"
     assert "B医生的报告正文" in r.text, "本人反馈应可见"

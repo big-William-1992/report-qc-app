@@ -2,10 +2,19 @@
 #   （checkout v5 / setup-python v6 / upload-download-artifact v5 / gh-release v3）
 name: Build Windows (exe + installer)
 
-# 触发：手动点一下 / 推到 main
+# 触发：手动点一下 / 推到 main / PR 到 main
+#
+# 2026-12-15：加 pull_request —— 之前只有 push:main，导致「PR 上根本跑不了
+# 打包和装机测试」，只能在合并后才发现问题（等于把 CI 当验尸用）。
+# unit-tests / e2e / build / launch-test 四个 job 不需要任何 secret，PR 上跑得动。
+# publish（会删旧 release 并发布）与 test-update（消费刚发布的 release）
+# 用 `if: github.event_name != 'pull_request'` 挡在 PR 之外 —— 绝不能因为
+# 有人开个 PR 就把线上 latest release 覆盖掉。
 on:
   workflow_dispatch:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
 
 jobs:
@@ -28,15 +37,62 @@ jobs:
           fc-list :lang=zh | head -5 || true
       - name: Install dependencies + pytest
         run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt pytest
+      - name: Install CJK font (OCR 渲染测试需要)
+        # ubuntu runner 镜像只带 fonts-noto-color-emoji，没有任何 CJK 字体。
+        # 没有它：test_ocr_fix 模块级跳过（低对比 OCR 覆盖悄悄消失）、
+        # test_ocr_optimize 渲染豆腐块直接失败（2026-12-15 实测）。
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Run unit tests (pytest 全量)
         # 不再用 -x：首例失败就中断会让后面的用例完全不可见，
         # 排查时反而要多跑几轮。CI 仍以整体退出码判定成败。
         run: python -m pytest -q
         env:
           PYTHONUTF8: "1"
-  build:
+  # ---- E2E（Playwright）闸：2026-12 新增 ----
+  # tests/e2e 早就写好了，但 CI 从来不跑——前端那些断裂（假开关列、404 接口、
+  # SPA 白屏）本可以被它第一时间抓到。这里在 Linux 上跑：真起 uvicorn + 真浏览器，
+  # 登录走 httpOnly Cookie（与生产同路径），不靠 X-Emp-Id 兜底。
+  e2e:
     needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Python deps
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+      - name: Install Playwright browsers
+        # package-lock.json 未入库（仓库只跟踪源码），npm ci 会直接失败；
+        # 用 npm install 解析 package.json（@playwright/test 自带版本约束）
+        run: npm install && npx playwright install --with-deps chromium
+      - name: Run E2E (真浏览器 + 真后端)
+        env:
+          PYTHONUTF8: "1"
+          QC_PY: python
+        run: npx playwright test
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-report
+          path: playwright-report/
+          if-no-files-found: ignore
+
+  build:
+    # E2E 失败即不出包：前端断裂（白屏/接口 404/鉴权失效）不该有机会进 Release
+    needs: [unit-tests, e2e]
     runs-on: windows-latest   # 真实 x64 Windows Server，产物兼容绝大多数 PC
+    env:
+      # Windows 控制台默认 cp1252：pytest 闸里 rebuild_bundle 打 ✅ 直接
+      # UnicodeEncodeError，安装器 e2e 断言中文 stderr 会拿到 \uXXXX 转义。
+      # PYTHONUTF8=1 让本 job 所有 Python（含子进程）统一走 UTF-8。
+      PYTHONUTF8: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -125,6 +181,12 @@ jobs:
           fi
           exit $rc
 
+      - name: 前端 bundle 与模块同步检查（阻断）
+        # app.bundle.js 必须由 tools/rebuild_bundle.py 从 modules/*.js 生成。
+        # 2026-09 曾因手工拼接漏剥 import/export，产物在经典脚本下直接
+        # SyntaxError，整个界面打不开 —— 这里把它变成硬门禁。
+        run: python tools/rebuild_bundle.py --check
+
       - name: Upload pytest output on failure
         if: failure()
         uses: actions/upload-artifact@v5
@@ -178,13 +240,19 @@ jobs:
 
       # ---- 代码签名（Authenticode）：仅当仓库配置了 WINDOWS_CODESIGN_PFX 才执行 ----
       # 未配置时跳过，现有「未签名构建」行为不变（SmartScreen 会警告，但不阻断）。
+      # 注意：secrets 不允许出现在 steps.if（GitHub 官方 Context availability 表），
+      # 用在那里会让整个 workflow 文件校验失败（0 job + "workflow file issue"），
+      # 2026-10-15 起本文件因此一直没跑起来。改为脚本内判空跳过，行为等价。
       - name: Sign exe (Authenticode)
-        if: ${{ secrets.WINDOWS_CODESIGN_PFX != '' }}
         shell: bash
         env:
           PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX }}
           PFX_PW: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
         run: |
+          if [ -z "$PFX_B64" ]; then
+            echo "未配置 WINDOWS_CODESIGN_PFX，跳过 exe 签名"
+            exit 0
+          fi
           echo "$PFX_B64" | base64 -d > codesign.pfx
           ST=$(find "/c/Program Files (x86)/Windows Kits/10/bin" -name signtool.exe -path '*x64*' 2>/dev/null | head -1)
           [ -z "$ST" ] && ST=$(find "/c/Program Files (x86)/Windows Kits" -name signtool.exe 2>/dev/null | head -1)
@@ -481,12 +549,16 @@ jobs:
 
       # ---- 安装包签名（Authenticode）：需 WINDOWS_CODESIGN_PFX（codesign.pfx 由上方 exe 签名步生成）----
       - name: Sign installer (Authenticode)
-        if: ${{ secrets.WINDOWS_CODESIGN_PFX != '' }}
         shell: bash
         env:
           PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX }}
           PFX_PW: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
         run: |
+          # 同上：secrets 不能用于 steps.if，改为脚本内判空跳过
+          if [ -z "$PFX_B64" ]; then
+            echo "未配置 WINDOWS_CODESIGN_PFX，跳过安装包签名"
+            exit 0
+          fi
           ST=$(find "/c/Program Files (x86)/Windows Kits/10/bin" -name signtool.exe -path '*x64*' 2>/dev/null | head -1)
           [ -z "$ST" ] && ST=$(find "/c/Program Files (x86)/Windows Kits" -name signtool.exe 2>/dev/null | head -1)
           for f in installer/*.exe; do
@@ -524,6 +596,9 @@ jobs:
   # e2e 失败也追不回来；现在 publish 需要 launch-test 全绿才放行。
   publish:
     needs: [launch-test]
+    # 绝不在 PR 上发布：本 job 第一步就 "Delete old latest release"，
+    # 让任意 PR 触发等于把线上发布物冲掉。PR 只验构建，发布留给 main。
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -545,6 +620,43 @@ jobs:
           path: .
         continue-on-error: true
 
+      # ---- 更新包签名（2026-12 新增）：客户端已改为 fail-closed，
+      #      缺 .sha256/.sig 即拒绝安装。此前发布流水线从不产出旁挂文件，
+      #      等于把生产自动更新堵死。这里检出仓库（path: repo，避免 clean
+      #      抹掉已下载的 zip）并用 secret UPDATE_SIGNING_KEY 签名。----
+      - name: Checkout (signing tool)
+        uses: actions/checkout@v5
+        with:
+          path: repo
+
+      - name: Build & sign update archives (sha256 + Ed25519 .sig)
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          python3 -c "import cryptography" 2>/dev/null || python3 -m pip install --quiet cryptography
+          # macOS/Linux 源码归档：与 Windows 便携 zip 同挂 tag latest，
+          # 供 auto_updater 的 TARBALL_URL 下载（动态 tarball 接口无法带签名，
+          # 客户端 fail-closed 后必须改成可签名的 release 资产）。
+          # adapters/、saves/（约 339MB 训练产物）由 .gitattributes export-ignore 排除，
+          # 归档约 13MB；安装器 EXCLUDE 同步排除，避免更新时删掉用户本地 LoRA。
+          # -o 是相对路径，会解析到 -C 的 repo/ 下，而签名脚本在工作区根找
+          # latest.tar.gz（2026-12-15 实测「归档不存在」），必须写绝对路径。
+          git -C repo archive --format=tar.gz --prefix=report-qc-app/ -o "$GITHUB_WORKSPACE/latest.tar.gz" HEAD
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update_signing_key.pem"
+            python3 repo/tools/sign_update.py --key "$RUNNER_TEMP/update_signing_key.pem" \
+              report-qc-portable.zip latest.tar.gz
+            rm -f "$RUNNER_TEMP/update_signing_key.pem"
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
+          else
+            echo "::warning::仓库未配置 UPDATE_SIGNING_KEY secret，本次更新包未签名；客户端将拒绝自动安装（仅可手动更新）。"
+            echo "SIGNED=no" >> "$GITHUB_ENV"
+            # 至少给出可人工核对的 sha256（缺 .sig 时客户端仍拒绝自动安装）
+            shasum -a 256 report-qc-portable.zip > report-qc-portable.zip.sha256
+            shasum -a 256 latest.tar.gz > latest.tar.gz.sha256
+          fi
+
       # ---- 自动发布 latest Release（固定链接，公开仓库任何人可下载，永久不过期）----
       - name: Delete old latest release
         shell: bash
@@ -552,13 +664,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete latest --yes --repo ${{ github.repository }} || true
-          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" :refs/tags/latest || true
+          git -C repo push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" :refs/tags/latest || true
 
       - name: Prepare release files
         shell: bash
         run: |
           FILES="report-qc-portable.zip"
           shopt -s nullglob
+          # 更新包旁挂校验文件（.sha256/.sig），客户端自动更新必需
+          for f in report-qc-portable.zip.sha256 report-qc-portable.zip.sig \
+                   latest.tar.gz latest.tar.gz.sha256 latest.tar.gz.sig; do
+            if [ -f "$f" ]; then FILES="$FILES,$f"; fi
+          done
           for f in installer/*.exe; do FILES="$FILES,$f"; done
           echo "RELEASE_FILES=$FILES" >> "$GITHUB_ENV"
 
@@ -573,6 +690,12 @@ jobs:
             else
               echo "- 安装版：本次构建未生成安装包（Inno Setup 环境异常），仅提供绿色版"
             fi
+            if [ "$SIGNED" = "yes" ]; then
+              echo "- 更新包已签名（.sha256 + .sig），软件内「检查更新」可自动安装"
+            else
+              echo "- ⚠️ 本次更新包未签名：软件内自动更新会被安全策略拒绝，请手动下载覆盖安装"
+            fi
+            echo "- macOS / Linux 源码归档：latest.tar.gz（配合 .sha256/.sig 使用）"
             echo ""
             echo "## 安装包构建诊断"
             cat DIAG.md 2>/dev/null || echo "(无诊断信息)"
@@ -754,6 +877,8 @@ jobs:
   # 重排后发布发生在 launch-test 通过之后，这里必须排在发布之后才有东西可测。
   test-update:
     needs: publish
+    # 消费的是 publish 刚发出去的 release，PR 上没有发布可测。
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - name: Checkout
