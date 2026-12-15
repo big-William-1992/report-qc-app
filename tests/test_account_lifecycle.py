@@ -86,13 +86,29 @@ def test_admin_can_review(client):
 
 
 # ---------- QC 自动沉淀反馈 ----------
-def test_qc_check_collects_pending_feedback(client):
+def test_qc_check_collects_pending_feedback(client, tmp_path, monkeypatch):
+    """QC 质控必须真的把 R19 沉淀进 pending 队列。
+
+    ⚠️ 2026-12-15 CI 抓到过一次假绿：本用例原先直接读仓库的
+    `data/feedback/pending.json`，而那个目录**不被 git 跟踪**（.gitignore）。
+    开发机上它早就有历史残留，于是即使 QC 根本不沉淀、断言也照样通过；
+    CI 是干净 checkout，pending 为空 → 立刻红。
+
+    现在把 feedback_collector 的数据目录指到 tmp_path，断言前先确认是空的，
+    这样"沉淀"这件事才真的被测到。
+    """
     import feedback_collector as fc
+    monkeypatch.setattr(fc, "DATA_DIR", str(tmp_path), raising=True)
+    monkeypatch.setattr(fc, "PENDING_FILE", str(tmp_path / "pending.json"), raising=True)
+    assert fc.get_pending() == [], "前置条件：待审队列必须为空，否则测不出是否真的沉淀"
     dh = _auth(client, "doc", "Passw0rd2")
     client.post("/api/v1/qc/check",
                 json={"report": "检查所见：右肺上叶见膜玻璃结节。\n诊断印象：右肺结节。",
                       "meta": {"modality": "胸部CT"}}, headers=dh)
-    assert len(fc.get_pending()) >= 1, "QC 质控后 R19 应沉淀进待审队列"
+    pending = fc.get_pending()
+    assert len(pending) >= 1, "QC 质控后 R19 应沉淀进待审队列"
+    assert any("R19" in p.get("rule_id", "") for p in pending), \
+        f"沉淀的应是 R19 告警，实际：{[p.get('rule_id') for p in pending]}"
 
 
 # ---------- 密码策略 ----------

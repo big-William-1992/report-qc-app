@@ -66,6 +66,48 @@ class _KG:
         return None
 
 
+# ----------------------------- 反馈沉淀（R19 闭环） -----------------------------
+
+def collect_feedback(findings, text: str, meta: dict) -> None:
+    """把 R19 告警沉淀进待审核队列（`data/feedback/pending.json`）。
+
+    2026-12-15：此前只有 `RuleEngine.run_with_feedback()` 做这件事，而 **server
+    的两条质控通路（`qc_runtime._run_qc` / `deps._run_qc`）都只调 `eng.run()`** ——
+    反馈管道整体是死的（pending.json 只在测试/手工调用时才长），
+    审核页因此长期为空壳。现抽成模块级函数，由 `run_engine()` 统一调用，
+    不再依赖"记得调 run_with_feedback"这种口头约定。
+
+    只收集 R19：R8 是已确认的确定性错字，无需再审；其余规则产出为事实性矛盾，
+    不属于「词表可学习」范畴。**收集失败绝不影响质控主流程。**
+    """
+    try:
+        from feedback_collector import collect as _fb_collect
+        _fb_collect(findings, text, context={
+            "modality": (meta or {}).get("modality", ""),
+            "applied_site": (meta or {}).get("applied_site", ""),
+            "gender": (meta or {}).get("gender", ""),
+            "user_id": (meta or {}).get("user_id", ""),
+        })
+    except Exception:  # silent-except-ok: 反馈收集是可选旁路，缺依赖时降级不影响质控判定
+        pass
+
+
+def run_engine(eng, text: str, meta: dict):
+    """**引擎的唯一质控入口**（server 侧请一律走这里）。
+
+    - `RuleEngine`：走 `run_with_feedback`，顺带沉淀 R19 反馈；
+    - 其它引擎（如 `LLMEngine`）：没有反馈能力，退化为 `run`。
+
+    之所以不直接让调用方判断 `hasattr(eng, "run_with_feedback")`：那样每个调用点
+    都要重复一遍同样的判断，迟早有人写成 `eng.run()` 而反馈再次静默失效
+    （这正是 2026-12-15 CI 抓到的那个 bug）。
+    """
+    runner = getattr(eng, "run_with_feedback", None)
+    if callable(runner):
+        return runner(text, meta)
+    return eng.run(text, meta)
+
+
 # ----------------------------- 评分与统计 -----------------------------
 
 class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
@@ -140,16 +182,7 @@ class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
         仅收集 R19：R8 是用户已确认的确定性错字，无需再审；其余规则产出为
         事实性矛盾，不属于「词表可学习」范畴。收集失败绝不影响质控主流程。"""
         findings = self.run(text, meta or {})
-        try:
-            from feedback_collector import collect as _fb_collect
-            _fb_collect(findings, text, context={
-                "modality": (meta or {}).get("modality", ""),
-                "applied_site": (meta or {}).get("applied_site", ""),
-                "gender": (meta or {}).get("gender", ""),
-                "user_id": (meta or {}).get("user_id", ""),
-            })
-        except Exception:  # silent-except-ok: 规则引擎可选依赖缺失时降级，不影响主判定
-            pass
+        collect_feedback(findings, text, meta)
         return findings
 
     def auto_fix(self, text: str, findings: List[Finding]):
