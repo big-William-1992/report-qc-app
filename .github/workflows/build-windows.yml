@@ -67,6 +67,11 @@ jobs:
     # E2E 失败即不出包：前端断裂（白屏/接口 404/鉴权失效）不该有机会进 Release
     needs: [unit-tests, e2e]
     runs-on: windows-latest   # 真实 x64 Windows Server，产物兼容绝大多数 PC
+    env:
+      # Windows 控制台默认 cp1252：pytest 闸里 rebuild_bundle 打 ✅ 直接
+      # UnicodeEncodeError，安装器 e2e 断言中文 stderr 会拿到 \uXXXX 转义。
+      # PYTHONUTF8=1 让本 job 所有 Python（含子进程）统一走 UTF-8。
+      PYTHONUTF8: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v5

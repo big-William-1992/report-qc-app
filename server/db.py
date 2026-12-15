@@ -80,6 +80,13 @@ def set_database_override(url: str) -> None:
     避免测试污染真实数据。调用方在完成后可传 DATABASE_URL 恢复。"""
     global engine, SessionLocal, DATABASE_URL
     DATABASE_URL = url
+    # 文件库默认 QueuePool：旧引擎若不 dispose，其池里的空闲连接会一直占着
+    # 上一个库文件（Windows 文件锁 → 后续 os.remove 报 WinError 32，
+    # 2026-12-15 build 闸 31 个 ERROR 的根因）。重绑前先释放。
+    try:
+        engine.dispose()
+    except Exception:  # noqa: BLE001  释放失败不阻断切换
+        pass
     engine = _make_engine(url)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
 

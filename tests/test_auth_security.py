@@ -39,15 +39,44 @@ from server import main  # noqa: E402
 set_test_db(os.path.join(_TMP, "auth.db"), _APPDATA)
 
 
+def _wipe_tables(path):
+    """文件被占用删不掉时（Windows 文件锁），打开库清空全部表，隔离等价。"""
+    import sqlite3
+    conn = sqlite3.connect(path, timeout=10)
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        for (name,) in cur.fetchall():
+            if not name.startswith("sqlite_"):
+                # 表名来自 sqlite_master 查询结果，非外部输入
+                cur.execute('DROP TABLE IF EXISTS "%s"' % name)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _fresh_db():
     """首个用例类清库。"""
     p = os.path.join(_TMP, "auth.db")
-    if os.path.exists(p):
-        os.remove(p)
+    # 先附属文件后主文件：若主文件删掉而 WAL 残留，新库会被旧 WAL 污染。
+    removed = True
+    for target in (p + "-wal", p + "-shm", p):
+        if not os.path.exists(target):
+            continue
+        try:
+            os.remove(target)
+        except OSError:
+            removed = False
+            break
+    if not removed and os.path.exists(p):
+        _wipe_tables(p)
     for f in os.listdir(_APPDATA):
         fp = os.path.join(_APPDATA, f)
         if os.path.isfile(fp):
-            os.remove(fp)
+            try:
+                os.remove(fp)
+            except OSError:
+                pass
 
 
 class _AuthBase(unittest.TestCase):
