@@ -5,6 +5,42 @@
 
 ---
 
+## v4.4.0 (2026-12-15)
+
+> 距上一版 3 个月，覆盖 9-13 以来在等保合规、自动更新、CI 稳定性上的一批修复与增强。
+
+### 新增 (Added)
+- **无操作自动锁定** (`auth.js`)：可配置分钟数，挂全局活动信号计时，超时最小化窗口并弹解锁模态（走 `unlock:true` 登录，解锁不计入失败次数）；`visibilitychange` 兜底，切后台也能锁
+- **数据保留期清理** (`/api/v1/admin/retention/preview|cleanup`)：按样本/审计日志保留天数预览待删行数，只删早于截止日期的行，天数限 1~3650，拒绝两项都为 0，清理操作自身写入审计
+- **报告医师归属「责任到人」** (`src/accounts.py::resolve_emp_id` + RIS/PACS 入库)：工号精确匹配 → 姓名唯一匹配 → 否则空串；客户端不能自定归属，服务端解析；同名两人不猜，宁可回落
+- **R18 复查/对比片豁免**：复查报告不再误报「必查要素缺失」
+- **无障碍增强**：模态 `role="dialog"`/`aria-label`、Esc 关闭任意模态、焦点陷阱与焦点归还
+
+### 变更 (Changed)
+- **自动更新全链路打通**：发布流水线产出 `.sha256`/`.sig`（Ed25519 验签，修复 fail-closed 堵死自动更新）；下载/验签/安装闭环接入后端 API 与 SPA；启动时 + 每 24h 自动检查；检查失败改 1h 退避不再每次重试；离线/空包缺口补齐
+- **健康检查 DB 探测修复**：`/health` 此前把 `get_db()`（yield 型依赖生成器）当上下文管理器用，必抛 TypeError，`db` 永远报 `error`；改为 `SessionLocal()` + try/finally，实测 `db:"connected"`
+- **订单/导出端点修复**：6 个端点调用不存在的 `db.get_session()`（改 `SessionLocal()`），`/export/data` 的 `_json` NameError（改用模块级 `json`）——此前零测试覆盖，一调即 500
+- **版本号**：`4.3.6` → `4.4.0`
+
+### 修复 (Fixed)
+- **前端确认框静默失效**：补回缺失的 `#confirmModal` 结构，修复全站 confirm 弹窗不弹出
+- **SPA 白屏 / 启动闸门丢失**：bundle 真解析门禁 + `6c12dfc` 修复
+- **R19 危急值误报**：跨白名单词边界豁免
+- **OCR 变化检测容差**：0.002 → 0.001，覆盖跨字体单字段下限
+
+### 测试 (Test)
+- **E2E 真正进 CI**：新增 `e2e` job（Playwright + chromium + 真起 uvicorn，Cookie 登录让 Set-Cookie 落进浏览器 context），`build` 改 `needs: [unit-tests, e2e]`；补 `qc.spec.js` / `samples.spec.js`
+- 测试规模：497 个 test 函数（较 4.3.6 的 399 显著扩充）
+
+### 基础设施 (CI/构建)
+- **跨平台打包**：macOS/Linux CI 构建签名流水线
+- **OCR onnx 移出 Git LFS**：CI 拿到指针文本导致全线 INVALID_PROTOBUF，改为非 LFS 分发
+- **ubuntu CJK 字体**：OCR 渲染测试补字体链并装 `fonts-noto-cjk`
+- **Windows 构建闸**：重绑释放旧引擎、`_fresh_db` 删 WAL 退化清表、`PYTHONUTF8` 统一 UTF-8
+- **`.coveragerc` 修复**：`exclude_lines` 正则括号未转义导致覆盖率报告生成失败
+
+---
+
 ## v4.3.6 (2026-09-13)
 
 ### 新增 (Added)
