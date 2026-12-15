@@ -2517,7 +2517,7 @@ def orders_list(status: str = "", limit: int = Query(100, ge=1, le=500),
     """查询订单列表。"""
     from sqlalchemy import desc
     from server.models import Order
-    db_s = db.get_session()
+    db_s = SessionLocal()
     try:
         q = db_s.query(Order).order_by(desc(Order.created_at)).limit(limit)
         if status:
@@ -2546,7 +2546,7 @@ def orders_create(req: Dict[str, Any], admin: str = Depends(require_admin)):
         raise HTTPException(400, "缺少客户名称")
     amount = int(req.get("amount") or 59)
     order_no = f"ORD-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:8]}"
-    db_s = db.get_session()
+    db_s = SessionLocal()
     try:
         o = Order(
             order_no=order_no,
@@ -2577,7 +2577,7 @@ def orders_confirm(req: Dict[str, Any], admin: str = Depends(require_admin)):
     order_no = (req.get("order_no") or "").strip()
     if not order_no:
         raise HTTPException(400, "缺少订单号")
-    db_s = db.get_session()
+    db_s = SessionLocal()
     try:
         o = db_s.query(Order).filter(Order.order_no == order_no).first()
         if not o:
@@ -2605,7 +2605,7 @@ def orders_cancel(req: Dict[str, Any], admin: str = Depends(require_admin)):
     new_status = (req.get("new_status") or "cancelled").strip()
     if new_status not in ("cancelled", "refunded"):
         raise HTTPException(400, "状态必须是 cancelled 或 refunded")
-    db_s = db.get_session()
+    db_s = SessionLocal()
     try:
         o = db_s.query(Order).filter(Order.order_no == order_no).first()
         if not o:
@@ -2626,7 +2626,7 @@ def orders_export(format: str = "csv", admin: str = Depends(require_admin)):
     from sqlalchemy import desc
     from server.models import Order
     from fastapi.responses import Response
-    db_s = db.get_session()
+    db_s = SessionLocal()
     try:
         rows = db_s.query(Order).order_by(desc(Order.created_at)).all()
     finally:
@@ -2732,7 +2732,7 @@ def data_export(emp: str = Depends(require_admin)):
     log_audit(emp, "export_data", {"scope": "all"})
     from fastapi.responses import Response
     from server.models import Sample, QueueItem, Setting
-    db_s = db.get_session()
+    db_s = SessionLocal()
     try:
         samples = db_s.query(Sample).all()
         queues = db_s.query(QueueItem).all()
@@ -2762,8 +2762,10 @@ def data_export(emp: str = Depends(require_admin)):
             for s in settings
         ],
     }
+    # 2026-12 修：原为 _json.dumps，但 _json 只是 /feedback/export 里的局部别名，
+    # 此函数作用域内不存在 → NameError，全量导出接口一调就 500。
     return Response(
-        content=_json.dumps(payload, ensure_ascii=False, indent=2),
+        content=json.dumps(payload, ensure_ascii=False, indent=2),
         media_type="application/json",
         headers={"Content-Disposition":
                  f"attachment; filename=data_export_{datetime.datetime.now().strftime('%Y%m%d')}.json"})
