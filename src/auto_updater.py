@@ -215,11 +215,7 @@ for name in os.listdir(APP_DIR):
         else:
             shutil.copy2(_s, _d)
     except Exception:
-        try:
-            from .log_utils import log_quiet
-        except ImportError:
-            from log_utils import log_quiet
-        log_quiet(__name__)
+        pass  # 日志 best-effort：独立安装器进程导不进 log_utils，绝不能反杀安装
 
 # 删除旧文件 → 写入新文件；异常则回滚并终止安装
 try:
@@ -233,11 +229,7 @@ try:
             else:
                 os.remove(p)
         except Exception:
-            try:
-                from .log_utils import log_quiet
-            except ImportError:
-                from log_utils import log_quiet
-            log_quiet(__name__)
+            pass  # 日志 best-effort：独立安装器进程导不进 log_utils，绝不能反杀安装
     for name in os.listdir(SRC):
         s = os.path.join(SRC, name)
         d = os.path.join(APP_DIR, name)
@@ -247,11 +239,7 @@ try:
             else:
                 shutil.copy2(s, d)
         except Exception:
-            try:
-                from .log_utils import log_quiet
-            except ImportError:
-                from log_utils import log_quiet
-            log_quiet(__name__)
+            pass  # 日志 best-effort：独立安装器进程导不进 log_utils，绝不能反杀安装
 except Exception:
     for name in os.listdir(OLD):
         s = os.path.join(OLD, name)
@@ -262,11 +250,7 @@ except Exception:
             else:
                 shutil.copy2(s, d)
         except Exception:
-            try:
-                from .log_utils import log_quiet
-            except ImportError:
-                from log_utils import log_quiet
-            log_quiet(__name__)
+            pass  # 日志 best-effort：独立安装器进程导不进 log_utils，绝不能反杀安装
     raise
 
 # 恢复用户私有数据
@@ -302,16 +286,14 @@ if os.path.isdir(ocr_bak) and not os.path.isdir(ocr_dst):
     os.makedirs(os.path.join(APP_DIR, "assets"), exist_ok=True)
     shutil.copytree(ocr_bak, ocr_dst)
 
-# 清除隔离属性（对源码无副作用，能让无签名分发正常启动）
-try:
-    subprocess.run(["xattr", "-dr", "com.apple.quarantine", APP_DIR],
-                   capture_output=True, timeout=30)
-except Exception:
+# 清除隔离属性（macOS 专属：quarantine 是 macOS 概念；Linux 无 xattr 二进制，
+# 2026-12-15 CI 实测缺二进制会把安装收尾炸掉——文件其实已替换完成）
+if sys.platform == "darwin":
     try:
-        from .log_utils import log_quiet
-    except ImportError:
-        from log_utils import log_quiet
-    log_quiet(__name__)
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", APP_DIR],
+                       capture_output=True, timeout=30)
+    except Exception:
+        pass  # 日志 best-effort：独立安装器进程导不进 log_utils，绝不能反杀安装
 
 # 写入本地 build_info.json，记录本次更新到的发布时间，形成比对闭环
 if PUBLISHED_AT:
@@ -321,11 +303,7 @@ if PUBLISHED_AT:
                   encoding="utf-8") as f:
             json.dump({"build_time": PUBLISHED_AT, "commit": "from-release"}, f)
     except Exception:
-        try:
-            from .log_utils import log_quiet
-        except ImportError:
-            from log_utils import log_quiet
-        log_quiet(__name__)
+        pass  # 日志 best-effort：独立安装器进程导不进 log_utils，绝不能反杀安装
 
 # 重新启动（测试时可设 AU_NO_LAUNCH=1 跳过，仅验证文件替换）；
 # 找不到启动脚本时不回退——旧版曾回退 src/app.py（Tk 版已退役、文件不存在），静默失败无意义
@@ -341,11 +319,7 @@ shutil.rmtree(OLD, ignore_errors=True)
 try:
     os.remove(TAR)
 except Exception:
-    try:
-        from .log_utils import log_quiet
-    except ImportError:
-        from log_utils import log_quiet
-    log_quiet(__name__)
+    pass  # 日志 best-effort：独立安装器进程导不进 log_utils，绝不能反杀安装
 '''
 
 
