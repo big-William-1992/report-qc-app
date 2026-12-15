@@ -3943,15 +3943,35 @@ async function checkForUpdate() {
 
 // ── 自动检查（VERSION_LIFECYCLE §5 更新流程第 1 步：启动时 + 每 24 小时）──
 // 此前只有设置页的手动按钮，文档承诺的定时检查一直没实现。
-// 规则：24h 内不重复请求；请求失败不写时间戳（下次进入重试）；失败一律静默，
-// 自动检查不该打扰用户——只有手动点「检查更新」才报错。
+// 规则：成功 → 24h 内不重复请求；失败 → 也写时间戳但只退避 1h（否则服务端
+// 不可达时每次启动都会重打一次请求，医院多机同出口会白烧配额）；失败一律
+// 静默——自动检查不该打扰用户，只有手动点「检查更新」才报错。
+// 存储格式 {t, ok}；旧格式纯数字时间戳仅在成功时写过，按成功处理（24h）。
 const _UPD_CHECK_KEY = 'xy-update-last-check';
 const _UPD_CHECK_MS = 24 * 60 * 60 * 1000;
+const _UPD_RETRY_MS = 60 * 60 * 1000;
 let _updTimer = null;
 
 function _updCheckDue() {
-  const last = parseInt(localStorage.getItem(_UPD_CHECK_KEY) || '0', 10) || 0;
-  return Date.now() - last >= _UPD_CHECK_MS;
+  const raw = localStorage.getItem(_UPD_CHECK_KEY) || '';
+  let last = 0;
+  let ok = true;
+  if (raw.charAt(0) === '{') {
+    try {
+      const o = JSON.parse(raw);
+      last = o.t || 0;
+      ok = o.ok !== false;
+    } catch (e) {
+      last = parseInt(raw, 10) || 0;
+    }
+  } else {
+    last = parseInt(raw, 10) || 0;
+  }
+  return Date.now() - last >= (ok ? _UPD_CHECK_MS : _UPD_RETRY_MS);
+}
+
+function _markUpdCheck(ok) {
+  localStorage.setItem(_UPD_CHECK_KEY, JSON.stringify({ t: Date.now(), ok: !!ok }));
 }
 
 async function autoCheckUpdate() {
@@ -3961,11 +3981,17 @@ async function autoCheckUpdate() {
   try {
     const res = await apiFetch('/api/v1/update/check');
     const d = await res.json();
-    if (!d || !d.ok) return false;
-    localStorage.setItem(_UPD_CHECK_KEY, String(Date.now()));
+    if (!d || !d.ok) {
+      _markUpdCheck(false);
+      return false;
+    }
+    _markUpdCheck(true);
     if ((d.data || {}).status === 'update') openUpdateModal(d.data);
     return true;
-  } catch (e) { return false; }
+  } catch (e) {
+    _markUpdCheck(false);
+    return false;
+  }
 }
 
 function _startAutoUpdateCheck() {

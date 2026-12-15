@@ -91,6 +91,24 @@ def test_bundle_auto_update_check_wiring():
     assert "_startAutoUpdateCheck();" in text, "未在 refreshUserUI 接入自动检查"
 
 
+def test_auto_update_check_failure_backoff():
+    """自动检查失败必须写时间戳并退避 1h（不是每次启动都重试）。
+
+    2026-12-15 前失败路径不写时间戳 → 服务端不可达时每个工作台会话启动
+    都会重打 /update/check，医院多机同出口会白烧 GitHub 配额。
+    成功仍走 24h 窗口；旧格式纯数字时间戳按成功处理（迁移兼容）。
+    """
+    text = open(_BUNDLE, encoding="utf-8").read()
+    assert "_UPD_RETRY_MS" in text, "缺少失败退避窗口常量"
+    assert "_markUpdCheck(false)" in text, "失败路径未写时间戳"
+    assert text.count("_markUpdCheck(false)") >= 2, \
+        "http 错误与网络异常两条失败路径都要退避"
+    assert "_markUpdCheck(true)" in text, "成功路径未写时间戳"
+    assert "o.ok !== false" in text, "缺少旧格式时间戳的迁移兼容"
+    assert "ok ? _UPD_CHECK_MS : _UPD_RETRY_MS" in text, \
+        "成功/失败必须使用不同复查窗口"
+
+
 def test_modal_keyboard_contract():
     """模态键盘契约：Esc 关任意可关闭模态 + Tab 焦点陷阱 + 焦点归还。
 
