@@ -70,11 +70,17 @@
 | 事故 | 现象 | 现状 |
 |------|------|------|
 | 第二套引擎 | `src/engine.py` 门面 + `engine_types/helpers/config/ner/meta.py` + `src/rules_*.py`。Python「常规包优先于同名模块」→ `import engine` 永远命中 `src/engine/` 包，门面及其规则模块**从不执行**，却仍被 patch | 2026-09-30 已删除 |
-| 第二套路由 | `server/routes/` 下 10 个模块从未被 `include_router`（main.py 只注册了 route_push），且内容比 main.py 陈旧；实测 49 处「路径+方法」重复注册，后注册的永不生效 | 2026-09-30 已删除 |
+| 第二套路由 | 曾有 10 个模块从未被 `include_router`（main.py 只注册了 route_push），且内容比 main.py 陈旧；实测 49 处「路径+方法」重复注册，后注册的永不生效 | 2026-09-30 删除 → 2026-12 **正式拆分**：11 个模块全部注册，main.py 内同名端点已删净 |
 
 **规矩**：
 - 引擎只有一个实现：`src/engine/` 包。**不要**再新建 `src/engine.py`。
 - `server/routes/` 下每个模块都必须被 `main.py` `include_router`；要拆路由就一次拆完并删掉 main.py 里的同名端点。
+- **新增端点放哪**：先看有没有对口的 `route_*.py`（accounts / admin / feedback /
+  license / ocr / push / qc / queue / ris / screen / stats / update），有就加在那里；
+  都不对口才写 `main.py`。加完确认它真的被注册（`app.routes` 里能查到路径）。
+- **模块级可变状态要当心**：`_update_dl` 这类进程内状态住在 `route_update.py`。
+  别在 `main.py` 里改它的副本——`from x import VAR` 拿的是**导入那一刻的值**，
+  改了不生效（测试 monkeypatch 因此静默失效过，详见 `route_update._exit_delay`）。
 - 别在同一路径上重复注册端点（FastAPI 只认第一个，第二份是静默死代码）。
 - 这些约定由 `tests/test_single_implementation.py` 守着——它失败说明又长出来了。
 
