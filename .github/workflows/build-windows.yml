@@ -541,7 +541,9 @@ jobs:
           # 客户端 fail-closed 后必须改成可签名的 release 资产）。
           # adapters/、saves/（约 339MB 训练产物）由 .gitattributes export-ignore 排除，
           # 归档约 13MB；安装器 EXCLUDE 同步排除，避免更新时删掉用户本地 LoRA。
-          git -C repo archive --format=tar.gz --prefix=report-qc-app/ -o latest.tar.gz HEAD
+          # -o 是相对路径，会解析到 -C 的 repo/ 下，而签名脚本在工作区根找
+          # latest.tar.gz（2026-12-15 实测「归档不存在」），必须写绝对路径。
+          git -C repo archive --format=tar.gz --prefix=report-qc-app/ -o "$GITHUB_WORKSPACE/latest.tar.gz" HEAD
           if [ -n "$UPDATE_SIGNING_KEY" ]; then
             printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update_signing_key.pem"
             python3 repo/tools/sign_update.py --key "$RUNNER_TEMP/update_signing_key.pem" \
