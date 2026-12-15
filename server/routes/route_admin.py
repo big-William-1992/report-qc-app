@@ -20,8 +20,8 @@ route_admin.py — 管理端（审计/授权/订单/错误报告/备份）（202
 
 ## 2026-09-30 修复：订单域 5 个端点此前 100% 不可用
 
-`orders` 的 list/create/confirm/cancel/export 都调用 `db.get_session()`，
-而 `server/db.py` **没有这个函数**（只有 `SessionLocal` 与 `get_db` 生成器）→
+`orders` 的 list/create/confirm/cancel/export 都调用了 db 模块上一个
+**并不存在的** get_session，而 `server/db.py` 只有 `SessionLocal` 与 `get_db` 生成器 →
 每个请求都以 `AttributeError` 失败。因为该域**没有任何测试覆盖**，
 这个缺陷一直存在（连同 main.py 里的 `/api/v1/export/data`，同一写法）。
 现统一改为 `SessionLocal()`（本仓其余代码的写法）。

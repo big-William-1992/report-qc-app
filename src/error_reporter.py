@@ -39,7 +39,9 @@ except Exception:
 _REPORT_ENABLED = os.environ.get("QC_ERROR_REPORT_ENABLED", "true").lower() not in (
     "0", "false", "no")
 
-# 上报内容只落本地，不做远程上传（原 QC_ERROR_REPORT_URL 从未实现，已移除）。
+# 上报内容只落本地，不做远程上传。QC_ERROR_REPORT_URL 仍会被读取，但仅用于
+# get_stats() 如实标注状态 —— 设置了它**也不会**发出任何数据。
+_REMOTE_URL = (os.environ.get("QC_ERROR_REPORT_URL", "") or "").strip()
 
 # 需要整体抹掉的模式。注意：这是「减少误存」而不是强匿名化 —— 错误上报只应
 # 记录异常本身，调用方不要往 context 里塞报告正文。
@@ -237,7 +239,9 @@ def get_stats() -> dict:
         "enabled": _REPORT_ENABLED,
         # 2026-09-30：如实标明——远程上报**未实现**，任何配置都不会发数据。
         "local_only": True,
-        "remote_upload": "disabled",
+        # 如实标注：配了 URL 也只是 "not_implemented"——不会发数据。
+        # 这样「配置了却没生效」不会静默变成「以为在上报」。
+        "remote_upload": "not_implemented" if _REMOTE_URL else "disabled",
         "local_dir": d,
         "total_report_files": total_files,
         "recent_errors": total_errors,

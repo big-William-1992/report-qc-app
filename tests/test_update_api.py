@@ -63,7 +63,11 @@ def offline_dir(monkeypatch, tmp_path):
     d.mkdir(exist_ok=True)
     monkeypatch.setattr(au, "_UPDATE_LOCAL_DIR", str(d))
     monkeypatch.setattr(au, "_REQUIRE_SIGNED_UPDATE", False)
-    monkeypatch.setattr(main, "_UPDATE_EXIT_DELAY", 0)
+    # 退出延迟必须 patch 在 **route_update** 上：端点读的是那个模块的属性。
+    # （此前 patch main 的属性，而 main 只是 from-import 拿到一份副本 ——
+    #   patch 静默失效，安装用例真的会在 2 秒后 os._exit 掉整个 pytest 进程。）
+    from server.routes import route_update as _ru
+    monkeypatch.setattr(_ru, "_UPDATE_EXIT_DELAY", 0)
     return d
 
 
@@ -174,5 +178,8 @@ def test_install_spawns_installer_when_ready(client, offline_dir, monkeypatch):
     assert len(called) == 1
     # 传给安装器的是已校验过的缓存归档
     assert called[0][0][0] == main._update_dl["archive"]
-    # _UPDATE_EXIT_DELAY=0 时不注册退出定时器（否则会把 pytest 进程干掉）
-    assert main._UPDATE_EXIT_DELAY == 0
+    # _UPDATE_EXIT_DELAY=0 时不注册退出定时器（否则会把 pytest 进程干掉）。
+    # 断言要看**端点实际读取的那个模块**——route_update，而不是 main 里
+    # from-import 出来的那份副本（后者永远是导入时的旧值）。
+    from server.routes import route_update as _ru
+    assert _ru._UPDATE_EXIT_DELAY == 0

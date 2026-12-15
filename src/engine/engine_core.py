@@ -148,7 +148,7 @@ class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
                 "gender": (meta or {}).get("gender", ""),
                 "user_id": (meta or {}).get("user_id", ""),
             })
-        except Exception:
+        except Exception:  # silent-except-ok: 规则引擎可选依赖缺失时降级，不影响主判定
             pass
         return findings
 

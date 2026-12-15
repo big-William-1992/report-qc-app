@@ -77,7 +77,8 @@ def test_unlock_success_reissues_cookie(client):
     d = r.json()
     assert d["ok"] is True
     assert d["data"]["emp_id"] == "doc01"
-    assert main.AUTH_COOKIE in r.headers.get("set-cookie", "")
+    from server.security import COOKIE_NAME
+    assert COOKIE_NAME in r.headers.get("set-cookie", "")
 
 
 def test_normal_login_failure_still_counted(client):

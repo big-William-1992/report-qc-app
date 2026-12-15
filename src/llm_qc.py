@@ -47,6 +47,8 @@ ALLOWED_LLM_ERROR_TYPES: frozenset = frozenset({
     "R8-TYPO", "R19-HOMOPHONE", "R23-TRADITIONAL", "R19-WHITELIST",
     # 模板与要素
     "R10-TEMPLATE", "R11-ABNORMAL", "R20-TEMPLATE",
+    # 危急值提示（R26 产出的规则号，2026-12 补登）
+    "R26-CRITICAL",
     # 逃生舱：模型认定属全新类型时使用（要求 rationale 说明）
     "L1-OTHER",
 })

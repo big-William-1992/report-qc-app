@@ -8,8 +8,7 @@ import os
 import json
 import base64
 import datetime
-import tkinter as tk
-from tkinter import ttk
+import platform
 
 # 许可证数据文件（支持 PyInstaller 打包后的路径）
 try:
@@ -90,6 +89,13 @@ def _write_license(data):
 # ---------- 免责声明 ----------
 
 def show_disclaimer(parent):
+    """Tkinter 版免责声明弹窗（桌面壳已退役，保留供旧入口调用）。
+
+    tkinter 按需导入：服务端/CI 环境（Linux runner 常无 tkinter）不该因为
+    导入了本模块就 ImportError —— 这两个 GUI 函数在 HTTP 侧完全用不到。
+    """
+    import tkinter as tk
+    from tkinter import ttk  # noqa: F401  (旧对话框用到)
     """显示免责声明窗口。用户点"同意"返回 True，否则返回 False。"""
     lic = _read_license()
     if lic.get("disclaimer_accepted"):
@@ -714,6 +720,9 @@ def activate(code):
 
 
 def show_activation_dialog(parent):
+    """Tkinter 版激活码弹窗（桌面壳已退役；详见 show_disclaimer 的导入说明）。"""
+    import tkinter as tk
+    from tkinter import ttk  # noqa: F401
     """显示激活码输入对话框。返回 True（激活成功）或 False（退出应用）。"""
     result = [False]
 

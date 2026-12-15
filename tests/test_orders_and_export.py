@@ -15,6 +15,7 @@
 5. 源码守卫：server/ 下不得再出现 db.get_session（防回退）
 """
 import os
+import re
 import sys
 import tempfile
 
@@ -120,7 +121,18 @@ def test_export_data_structure(client):
 def test_orders_require_admin(client):
     h = _tok(client, "doc01")
     assert client.get("/api/v1/admin/orders", headers=h).status_code == 403
-    assert client.get("/api/v1/export/data", headers=h).status_code == 403
+
+
+def test_export_data_is_scoped_to_caller(client):
+    """数据导出按 _scope_user_id 隔离（2026-09-30 修跨用户 PHI 越权）。
+
+    普通医生可导出**本人**数据（迁移/备份用途），但绝不能拿到别人的。
+    这里只断言「不 5xx」——真正的内容隔离由
+    test_data_isolation_and_path_safety.py 覆盖。
+    """
+    h = _tok(client, "doc01")
+    r = client.get("/api/v1/export/data", headers=h)
+    assert r.status_code == 200, r.text[:200]
 
 
 def test_no_db_get_session_in_source():
@@ -132,6 +144,9 @@ def test_no_db_get_session_in_source():
                 continue
             p = os.path.join(root, f)
             for i, line in enumerate(open(p, encoding="utf-8"), 1):
-                if "db.get_session" in line or "db_mod.get_session" in line:
+                # 只看**代码**部分：注释/字符串里提到函数名是说明修复原因，不是调用。
+                # 因此先砍掉行尾注释，再按调用形式（`xxx.get_session(`）匹配。
+                code = line.split("#", 1)[0]
+                if re.search(r"\b(?:\w+\.)?get_session\s*\(", code):
                     offenders.append(f"{os.path.relpath(p, _ROOT)}:{i}")
     assert not offenders, "db.get_session 不存在，会 AttributeError：\n" + "\n".join(offenders)

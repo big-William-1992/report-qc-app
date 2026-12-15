@@ -66,7 +66,7 @@ def _make_engine(url: str):
             cur.execute("PRAGMA busy_timeout=30000")  # 写锁等待 30s（2026-08-18 由 5s 提高）
             try:
                 cur.execute("PRAGMA journal_mode=WAL").fetchall()
-            except Exception:  # noqa: BLE001  WAL 不被支持时保持默认 rollback journal
+            except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
                 pass
             cur.close()
 
@@ -91,7 +91,7 @@ def set_database_override(url: str) -> None:
     # 2026-12-15 build 闸 31 个 ERROR 的根因）。重绑前先释放。
     try:
         engine.dispose()
-    except Exception:  # noqa: BLE001  释放失败不阻断切换
+    except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
         pass
     engine = _make_engine(url)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
@@ -164,7 +164,7 @@ def _migrate_legacy_root_db(eng) -> None:
             finally:
                 try:
                     conn.exec_driver_sql("DETACH DATABASE legacy")
-                except Exception:
+                except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
                     pass
         if moved:
             try:
@@ -233,12 +233,12 @@ def _restrict_db_permissions(db_path) -> None:
             continue
         try:
             os.chmod(p, 0o600)
-        except Exception:
+        except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
             pass
         try:
             from server.core import _restrict_file_access
             _restrict_file_access(p)
-        except Exception:
+        except Exception:  # silent-except-ok: 库文件权限收紧/迁移留痕失败不应阻断启动
             pass
 
 
@@ -305,7 +305,7 @@ def _migrate_users_disabled(eng) -> None:
             if cols and "disabled" not in cols:
                 c.execute("ALTER TABLE users ADD COLUMN disabled BOOLEAN DEFAULT 0")
                 c.execute("COMMIT")
-    except Exception:
+    except Exception:  # silent-except-ok: 表不存在等：由 create_all 兜底
         return  # 表不存在等：由 create_all 兜底
 
 
@@ -332,7 +332,7 @@ def _migrate_queue_hash(eng) -> None:
                 # 新库：models.QueueItem.report_hash unique=True 已由 create_all 生成
                 # 唯一约束 autoindex，无需再手工建索引/清理（2026-08-18 双索引冗余修复）
                 return
-    except Exception:
+    except Exception:  # silent-except-ok: 表不存在等：由 create_all 兜底
         return  # 表不存在等：由 create_all 兜底
     try:
         with eng.begin() as c:

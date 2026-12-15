@@ -36,14 +36,21 @@ set_test_db(os.path.join(_TMP, "guard.db"), _APPDATA)
 
 
 def _fresh_db():
-    """首个用例类清库（连接池绑定固定路径，仅在进程开始时清理一次）。"""
+    """首个用例类清库，并**重新绑定连接池**。
+
+    只删文件是不够的：SQLAlchemy 池里可能还握着旧 inode 的句柄，后续读写会
+    落到已被 unlink 的幽灵库上（表现为建账号报错 / 登录拿不到 data）。
+    单独跑本文件时碰不到，与其它测试同进程跑才会暴露。
+    """
     p = os.path.join(_TMP, "guard.db")
-    if os.path.exists(p):
-        os.remove(p)
+    for target in (p + "-wal", p + "-shm", p):
+        if os.path.exists(target):
+            os.remove(target)
     for f in os.listdir(_APPDATA):
         fp = os.path.join(_APPDATA, f)
         if os.path.isfile(fp):
             os.remove(fp)
+    set_test_db(p, _APPDATA)
 
 
 class _ApiBase(unittest.TestCase):
@@ -58,6 +65,10 @@ class _ApiBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not _ApiBase._db_ready:
+            # 关键：先把自己切回 **本文件的库**。其它测试（如 test_update_api）
+            # 会在 fixture 里调 set_test_db 切走全局绑定且不恢复，若这里不重切，
+            # 后续所有账号操作都会落到别人的库上（表现为「admin 已存在但密码不对」）。
+            _fresh_db()
             _ApiBase.c = TestClient(main.app)
             # 登录既有 admin；不存在则作为首账号注册（自动 admin）
             r = _ApiBase.c.post("/api/v1/accounts/login",

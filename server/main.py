@@ -392,6 +392,14 @@ def sample_create(req: SampleCreate, request: Request, emp: str = Depends(requir
         user_id = (req.user_id or emp).strip() or emp
     else:
         user_id = emp
+    # 报告医师归属（2026-12）：RIS 批量入库时带的是「报告医师」工号/姓名，不是
+    # 操作者。由**服务端**解析成工号（resolve_emp_id：工号精确 → 姓名唯一 → 空），
+    # 客户端不能借此指定任意归属。解析不出来就保留上面的操作者归属，不猜。
+    _doctor_raw = (req.report_doctor or "").strip()
+    if _doctor_raw:
+        _resolved = accounts.resolve_emp_id(_doctor_raw)
+        if _resolved:
+            user_id = _resolved
     raw_findings = list(req.findings) if req.findings else []
     # 入库即质控：未显式提供 findings 时，自动跑引擎生成发现与评分
     if not raw_findings and req.report.strip():
@@ -893,6 +901,10 @@ from server.routes.route_accounts import router as _router_accounts
 from server.routes.route_feedback import router as _router_feedback
 from server.routes.route_admin import router as _router_admin
 from server.routes.route_update import router as _router_update
+# 更新下载的进程内状态住在 route_update.py；这里再导出一次，保持
+# `server.main._update_dl / _update_lock` 这条既有引用路径不变（测试与运维脚本在用）。
+from server.routes.route_update import (_UPDATE_EXIT_DELAY,  # noqa: F401
+                                        _update_dl, _update_lock)
 app.include_router(_router_push)
 app.include_router(_router_queue)
 app.include_router(_router_stats)

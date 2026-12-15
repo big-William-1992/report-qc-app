@@ -306,7 +306,7 @@ python3 desktop_app.py
 
 ## 十一、版本与更新
 
-- **当前版本**：v4.3.6（2026-09-13）
+- **当前版本**：v4.4.0（2026-12-15）
 - **变更日志**：详见 [CHANGELOG.md](CHANGELOG.md)
 - **版本支持**：详见 [VERSION_LIFECYCLE.md](VERSION_LIFECYCLE.md)
 

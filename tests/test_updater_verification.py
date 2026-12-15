@@ -64,14 +64,35 @@ def test_mismatching_checksum_removes_and_raises(tmp_path, monkeypatch):
     assert not dest.exists(), "校验失败必须删除被篡改的更新包"
 
 
-def test_missing_checksum_is_tolerated_but_documented(tmp_path, monkeypatch):
-    """无校验文件时保持宽容（GitHub 动态 tarball 无法附带），但要清楚这是兜底而非保护。"""
+def test_missing_checksum_is_rejected_by_default(tmp_path, monkeypatch):
+    """默认 fail-closed：拿不到 .sha256 就拒绝安装（2026-12 起）。
+
+    以前这里是「宽容」——缺校验文件也放行。但 GitHub 动态 tarball 那条通道
+    已经改走带 .sha256/.sig 的 release 资产，宽容就只剩「给了攻击者一个
+    掐断旁挂文件的降级路径」。默认必须拒绝。
+    """
     dest = tmp_path / "pkg.zip"
     dest.write_bytes(b"anything")
 
     def _boom(*a, **k):
         raise OSError("404")
 
+    monkeypatch.setattr(au, "_REQUIRE_SIGNED_UPDATE", True)
+    monkeypatch.setattr(au.urllib.request, "urlopen", _boom)
+    with pytest.raises(RuntimeError, match="缺少 .sha256"):
+        au._verify_download_sha256(str(dest))
+    assert not dest.exists(), "拒绝后必须删除包，避免被后续流程误用"
+
+
+def test_missing_checksum_tolerated_only_with_explicit_optout(tmp_path, monkeypatch):
+    """显式设 QC_UPDATE_ALLOW_UNSIGNED=1 时才回到「宽容」兜底（离线/内网专供）。"""
+    dest = tmp_path / "pkg.zip"
+    dest.write_bytes(b"anything")
+
+    def _boom(*a, **k):
+        raise OSError("404")
+
+    monkeypatch.setattr(au, "_REQUIRE_SIGNED_UPDATE", False)
     monkeypatch.setattr(au.urllib.request, "urlopen", _boom)
     au._verify_download_sha256(str(dest))     # 不抛错
     assert dest.exists()

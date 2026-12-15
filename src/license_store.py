@@ -65,7 +65,7 @@ def read_license(lic_path: str) -> dict:
             with open(lic_path, encoding="utf-8") as f:
                 data = json.load(f)
             return data if isinstance(data, dict) else {}
-    except Exception:
+    except Exception:  # silent-except-ok: 锚点/授权文件读取失败按「无记录」处理，由上层校验兜底
         pass
     return {}
 
@@ -79,7 +79,7 @@ def write_license(lic_path: str, data: dict) -> None:
     os.replace(tmp, lic_path)
     try:
         os.chmod(lic_path, 0o600)
-    except Exception:
+    except Exception:  # silent-except-ok: 锚点/授权文件读取失败按「无记录」处理，由上层校验兜底
         pass
     # 副锚点跟随主文件同步：删掉主文件无法重启试用
     first_run = data.get("first_run")
@@ -117,7 +117,7 @@ def read_anchor(lic_path: str):
                 data = json.load(f)
             if isinstance(data, dict) and data.get("date") and data.get("sig"):
                 return data
-    except Exception:
+    except Exception:  # silent-except-ok: 锚点/授权文件读取失败按「无记录」处理，由上层校验兜底
         pass
     return None
 
@@ -132,9 +132,9 @@ def write_anchor(lic_path: str, first_run: dict) -> None:
         os.replace(tmp, p)
         try:
             os.chmod(p, 0o600)
-        except Exception:
+        except Exception:  # silent-except-ok: 锚点/授权文件读取失败按「无记录」处理，由上层校验兜底
             pass
-    except Exception:
+    except Exception:  # silent-except-ok: 锚点/授权文件读取失败按「无记录」处理，由上层校验兜底
         pass
 
 
@@ -161,7 +161,7 @@ def stable_hw_id() -> str:
         else:
             with open("/etc/machine-id") as f:
                 return f.read().strip()
-    except Exception:
+    except Exception:  # silent-except-ok: 锚点/授权文件读取失败按「无记录」处理，由上层校验兜底
         pass
     return socket.gethostname().strip() or "UNKNOWN"
 

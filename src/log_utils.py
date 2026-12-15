@@ -114,7 +114,7 @@ def log_quiet(where: str) -> None:
             lg = get_logger()
             if lg is not None:
                 lg.warning("silenced-exception at %s", where, exc_info=True)
-        except Exception:
+        except Exception:  # silent-except-ok: 日志模块自身的兜底，不能因写日志失败而中断业务
             pass
 
 
@@ -137,7 +137,7 @@ def install_excepthook():
         try:
             import error_reporter
             error_reporter.report_exception(exc_value, where="excepthook")
-        except Exception:
+        except Exception:  # silent-except-ok: 日志模块自身的兜底，不能因写日志失败而中断业务
             pass
 
     sys.excepthook = _hook

@@ -77,6 +77,10 @@ def _fresh_db():
                 os.remove(fp)
             except OSError:
                 pass
+    # 删完文件必须**重新绑定并建表**：连接池里可能还握着上一个 inode 的句柄，
+    # 只删文件的话后续读写会落到「已被 unlink 的幽灵库」上 —— 表现为
+    # 建账号返回错误、登录拿不到 data（此前只有本文件单独跑才碰不到）。
+    set_test_db(p, _APPDATA)
 
 
 class _AuthBase(unittest.TestCase):

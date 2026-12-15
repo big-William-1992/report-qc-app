@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.3.6 · 更新日期：2026-09-13
+> 版本：v4.4.0 · 更新日期：2026-12-15
 > 状态：现行流程
 
 ---
@@ -28,7 +28,7 @@
 **单一事实来源**：`src/version.py`
 
 ```python
-APP_VERSION = "4.3.6"
+APP_VERSION = "4.4.0"
 ```
 
 **版本号规范**：
@@ -213,12 +213,12 @@ curl http://127.0.0.1:8000/api/v1/health
 
 ```bash
 # 1. 创建标签
-git tag -a v4.3.6 -m "Release v4.3.6"
-git push origin v4.3.6
+git tag -a v4.4.0 -m "Release v4.4.0"
+git push origin v4.4.0
 
 # 2. 创建 GitHub Release
-gh release create v4.3.6 \
-  --title "星衍放射质控软件 v4.3.6" \
+gh release create v4.4.0 \
+  --title "星衍放射质控软件 v4.4.0" \
   --notes-file CHANGELOG.md \
   --files "dist/*.exe" "dist/*.dmg" "dist/*.tar.gz"
 ```
@@ -275,8 +275,8 @@ curl http://127.0.0.1:8000/api/v1/version
 ### 7.1 Git 标签
 
 ```bash
-git tag -a v4.3.6 -m "Release v4.3.6 (2026-09-13)"
-git push origin v4.3.6
+git tag -a v4.4.0 -m "Release v4.4.0 (2026-09-13)"
+git push origin v4.4.0
 ```
 
 ### 7.2 版本生命周期
@@ -313,11 +313,11 @@ v4.3.7 - 2026-09-30
 
 ```bash
 # 1. 撤回 GitHub Release
-gh release delete v4.3.6 --yes
+gh release delete v4.4.0 --yes
 
 # 2. 删除标签
-git tag -d v4.3.6
-git push origin :refs/tags/v4.3.6
+git tag -d v4.4.0
+git push origin :refs/tags/v4.4.0
 
 # 3. 恢复版本号
 # src/version.py: APP_VERSION = "4.3.5"
