@@ -116,6 +116,29 @@ python -c "import sys; sys.path.insert(0,'src'); import ocr_provider; print(ocr_
 - [ ] 检查更新 → 显示最新版本
 - [ ] 用户反馈 → 提交成功
 
+#### 更新闭环验收（每次发布必过，2026-12-15 新增）
+
+> 背景：更新链路曾长期「代码在、产物缺」——发布流水线死于 workflow 校验
+> 两个月无人察觉，线上 tag `latest` 缺 `latest.tar.gz`/`.sig`，自动更新全挂。
+> 本节把端到端验收固化成可勾选步骤。CI 兜底：`tests/test_update_api.py`、
+> `tests/test_update_install_e2e.py`、`tests/test_workflow_lint.py`。
+
+- [ ] **产物齐全**：tag `latest` 上 `latest.tar.gz`/`.sha256`/`.sig` 与
+      `report-qc-portable.zip`/`.sha256`/`.sig` 六件套都在
+      （`gh release view latest --repo big-William-1992/report-qc-app`）
+- [ ] **在线通道**：应用内「检查更新」→ 下载 → 显示「签名校验通过」→
+      「安装并重启」后版本替换成功，样本库/账号/规则配置/OCR 模型不丢
+- [ ] **缺 .sig 必拒**：把 `.sig` 移走后再走一遍下载 → 必须被 fail-closed
+      拒绝，应用树不被改动
+- [ ] **篡改必拒**：改动归档任意 1 字节 → `.sha256`/`.sig` 校验失败，
+      坏包被删除
+- [ ] **离线通道**：`QC_UPDATE_LOCAL_DIR` 指向含全套旁挂文件的目录 →
+      检查更新 → 下载 → 验签通过（医院内网无 GitHub 的机器走这条）
+- [ ] **空包/坏包必拒**：0 字节或只有空目录的更新包 → 拒绝安装、应用树
+      原封不动（`_INSTALLER_SRC` 空包守卫，e2e 已覆盖，真机抽查一次）
+- [ ] **本地复核签名**（可选）：
+      `python tools/sign_update.py --verify-only <归档>` 与客户端公钥一致
+
 ### 3.3 安全验证
 
 - [ ] 非本机监听（0.0.0.0）未设 QC_API_SECRET → 阻止启动
@@ -323,6 +346,7 @@ git push origin :refs/tags/v4.3.6
 □ 前端 bundle 与 modules 同步（python tools/rebuild_bundle.py --check）
 □ 分发物不含 assets/qc.db、license.dat、ris_config.json、db_dump.txt（打包白名单见 build/report_qc.spec）
 □ 发布资产附带 .sha256 与 .sig（客户端更新为 fail-closed，缺失会被拒绝）
+□ 更新闭环验收通过（§3.2「更新闭环验收」七项：产物齐全/在线/缺 sig/篡改/离线/空包）
 □ 手动验收通过（核心功能 + 安全）
 □ Windows 打包通过
 □ macOS 打包通过
