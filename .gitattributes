@@ -1,6 +1,9 @@
-# 二进制模型与产物：建议用 Git LFS 管理（当前仓库未启用 LFS，先标注意图；
-# 后续 `git lfs migrate` 迁移历史时按此规则自动处理）。
-*.onnx filter=lfs diff=lfs merge=lfs -text
+# 二进制产物 LFS 规则。
+# 注意：*.onnx **不能**进 LFS（2026-12-15 修复）——CI 的 actions/checkout 默认
+# 不拉 LFS，拿到的是指针文本，ONNXRuntime 报 INVALID_PROTOBUF；且发布用的
+# git archive 不会 smudge LFS，更新包里也会是指针，用户装完 OCR 即坏。
+# 三个 onnx 合计约 24MB，直接入库。adapters/saves 的 safetensors 保持 LFS：
+# 它们 export-ignore 不进归档，CI 也不需要真内容。
 *.db filter=lfs diff=lfs merge=lfs -text
 *.zip filter=lfs diff=lfs merge=lfs -text
 # 统一换行（Windows 构建环境友好）
