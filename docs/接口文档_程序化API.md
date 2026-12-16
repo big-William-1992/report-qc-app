@@ -162,7 +162,9 @@ engine.save_rules_config(cfg: dict, path=RULES_CONFIG_PATH) -> None
 
 ## 3. `accounts` 模块（本地账号 / 责任到人）
 
-完全离线，账号数据仅存本机 SQLite（`assets/accounts.db`），不上传网络。密码以 **PBKDF2-HMAC-SHA256（10 万次迭代 + 随机盐）** 存储，明文不落盘。
+账号数据仅存本机 SQLite（`assets/accounts.db`），**不上传网络**。密码以 **PBKDF2-HMAC-SHA256（10 万次迭代 + 随机盐）** 存储，明文不落盘。
+
+> 软件整体并非"完全离线"：更新检查与可选云端 LLM 是另外两条网络行为，见 `docs/COMPLIANCE.md` §4.1。
 
 ```python
 import accounts
@@ -299,4 +301,4 @@ print(f"样本 {sid} 已存，发现 {len(findings)} 处问题；准确性 {summ
 1. **线程安全**：`engine` 无全局可变状态，可多线程并发；`accounts`/`samplelib` 基于 SQLite 连接，建议每线程独立调用（SQLite 连接非跨线程共享）。
 2. **路径**：打包态（`sys.frozen`）下数据库/规则配置自动重定向到用户可写目录（`%APPDATA%/MedicalReportQC`），开发态在 `assets/`。
 3. **版本**：接口随版本演进，调用方应锁定 `APP_VERSION`（`import version; version.APP_VERSION`）。本文档对应 `3.0`。
-4. **合规性**：引擎与样本库均本地存储、不联网；对外提供网络服务时，由调用方在 HTTP 层落实鉴权与审计（见 REST 文档）。
+4. **合规性**：引擎与样本库均本地存储；对外提供网络服务时，由调用方在 HTTP 层落实鉴权与审计（见 REST 文档）。默认配置下不发送患者数据到院外，但存在两条网络行为（更新检查 / 可选云端 LLM），详见 `docs/COMPLIANCE.md` §4.1。

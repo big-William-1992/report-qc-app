@@ -7,25 +7,27 @@
 <style>
   :root{
     --primary:#0E7C9B; --primary-d:#0A5C73; --accent:#F2A900;
+    --link:#0C6B86;   /* 正文链接专用：#0E7C9B 在浅底上 4.49:1，差 0.01 不达 AA */
     --bg:#F4F8FA; --panel:#FFFFFF; --text:#22323A; --text-dim:#5E7079;
     --ok:#2ECC71; --border:#DCE6EB;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",Segoe UI,sans-serif;
        background:var(--bg);color:var(--text);line-height:1.6}
-  a{color:var(--primary);text-decoration:none}
+  a{color:var(--link);text-decoration:none}
   .wrap{max-width:1040px;margin:0 auto;padding:0 20px}
   /* Hero */
   header.hero{background:linear-gradient(135deg,var(--primary),var(--primary-d));color:#fff;padding:64px 0 56px}
   .hero h1{font-size:34px;font-weight:800;letter-spacing:.5px}
   .hero p{margin-top:14px;font-size:17px;opacity:.92;max-width:680px}
-  .hero .ver{display:inline-block;background:rgba(255,255,255,.18);padding:3px 12px;border-radius:20px;font-size:13px;margin-bottom:16px}
+  .hero .ver{display:inline-block;background:rgba(0,0,0,.22);padding:3px 12px;border-radius:20px;font-size:13px;margin-bottom:16px}
+  /* 徽章底色用半透明黑：白 18% 叠在渐变亮端会合成 #3994ad，白字只有 3.49:1 */
   .dl{margin-top:28px;display:flex;gap:14px;flex-wrap:wrap}
   .btn{display:inline-block;padding:13px 26px;border-radius:8px;font-weight:700;font-size:15px;transition:.15s}
   .btn-primary{background:var(--accent);color:#3a2c00}
   .btn-primary:hover{background:#ffbe24}
-  .btn-ghost{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.4)}
-  .btn-ghost:hover{background:rgba(255,255,255,.22)}
+  .btn-ghost{background:rgba(0,0,0,.22);color:#fff;border:1px solid rgba(255,255,255,.4)}
+  .btn-ghost:hover{background:rgba(0,0,0,.36)}
   /* Section */
   section{padding:52px 0}
   h2{font-size:24px;color:var(--primary-d);margin-bottom:8px}
@@ -55,9 +57,9 @@
 
 <header class="hero">
   <div class="wrap">
-    <span class="ver">v2.0 · 免费开源</span>
+    <span class="ver">v4.4.1 · 非商业免费</span>
     <h1>医学影像报告质控系统</h1>
-    <p>面向放射科医生的报告智能质控助手：粘贴即查、复制即控、自动修正、样本沉淀、科室报表。所有数据仅在本机运行，不上传任何网络。</p>
+    <p>面向放射科医生的报告智能质控助手：粘贴即查、复制即控、自动修正、样本沉淀、科室报表。数据默认仅存本机、默认不上传患者数据。</p>
     <div class="dl">
       <!-- 发布时把下方链接替换为你的 GitHub Releases 地址 -->
       <a class="btn btn-primary" href="https://github.com/你的用户名/report_qc_app/releases/latest">⬇ 下载 Windows 版</a>

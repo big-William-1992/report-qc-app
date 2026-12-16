@@ -5,6 +5,44 @@
 
 ---
 
+## v4.4.1 (2026-12-17)
+
+> 合规文档更正 + `.env` 解析修复 + 死代码清理。**无 API/数据格式变更**，
+> 可直接覆盖升级。
+
+### 修复 (Fixed)
+- **`.env` 行内注释未剥离** (`src/llm_engine.py`)：`_load_env()` 按 `=` 切分后整串取值，
+  `QC_LLM_TIMEOUT=30   # 超时` 会连注释一起当成值，四个整型变量全部 `int()` 失败，
+  `QC_API_SECRET` 也把注释尾巴当成密钥。仓库自带的 `.env.example` 每一行都长这样，
+  医院照抄即中。现按「`#` 前有空白才视为注释」剥离，无空白的 `#`（密码/URL fragment）保留。
+  解析逻辑抽成 `parse_env_text()` 以便测试。
+- **`/api/v1/qc/llm`、`/api/v1/qc/full` 无限流**：这两个端点会真的调 LLM（云端模式产生费用、
+  且外发报告正文），却比 `/qc/check`、`/qc/batch` 少了限流。现与它们一致走 `_qc_rate_ok`。
+
+### 移除 (Removed)
+- **`server/deps.py` 里的死 RIS 轮询实现**（`_poll_path` / `_poll_config` /
+  `_save_poll_config` / `_ris_poll_once` / `datetime_now_iso`，约 100 行）：没有任何调用者，
+  真正在跑的是 `server/ris_runtime.py::ris_poll_once`。被删的副本少了互斥锁（并发轮询会重复
+  入库）、`dept_id` 归属、入库失败留痕——典型「改错地方 = 改了不生效」。
+  新增 `tests/test_single_implementation.py::test_ris_poll_defined_in_one_place` 守卫。
+- `mcp_server/qc_mcp_server.py` 未使用的 `contextlib` 导入（`ruff check .` 本地门禁因此长期是红的；
+  CI 只扫 `src/ server/`，所以一直没暴露）。
+
+### 文档 (Docs)
+- **`docs/COMPLIANCE.md` 外联声明二次更正**：初版写「无任何外联网通道」是错的（已改）；
+  随后核查又发现云端 LLM 有**两套独立配置栈**——初版只写了环境变量那一套，
+  漏了 `src/llm_config.json` + `/api/v1/qc/llm`、`/qc/full` 两个端点。现分栈列全，
+  并补充：`_build_user_prompt()` 连患者姓名/性别/年龄一起发、`.env` 能改写 Key 与 Base URL
+  （但不能改 `QC_ENGINE`，`deps.py` 在 import 时就定死了）、外发无审计。
+- **`.env.example` 重写**：去掉行内注释与重复的 `QC_LLM_BASE_URL`/`QC_LLM_MODEL`
+  （`setdefault` 只认第一次出现，本地 ollama 那段实为死配置），`QC_API_SECRET` 不再给
+  `change-me-in-prod` 这类可猜默认值。
+- **`docs/RELEASE_TEMPLATE.md` 两处失真**：「完全离线运行…不上传任何网络」改为列出两条真实
+  网络行为；许可「MIT License」改为 PolyForm Noncommercial 1.0.0。
+- **README / 接口文档**：去掉同口径的「不联网」绝对表述，改为指向 `COMPLIANCE.md` §4.1。
+
+---
+
 ## v4.4.0 (2026-12-15)
 
 > 距上一版 3 个月，覆盖 9-13 以来在等保合规、自动更新、CI 稳定性上的一批修复与增强。

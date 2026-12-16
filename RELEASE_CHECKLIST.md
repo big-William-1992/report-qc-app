@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.4.0 · 更新日期：2026-12-15
+> 版本：v4.4.1 · 更新日期：2026-12-17
 > 状态：现行流程
 
 ---
@@ -28,7 +28,7 @@
 **单一事实来源**：`src/version.py`
 
 ```python
-APP_VERSION = "4.4.0"
+APP_VERSION = "4.4.1"
 ```
 
 **版本号规范**：
@@ -213,12 +213,12 @@ curl http://127.0.0.1:8000/api/v1/health
 
 ```bash
 # 1. 创建标签
-git tag -a v4.4.0 -m "Release v4.4.0"
-git push origin v4.4.0
+git tag -a v4.4.1 -m "Release v4.4.1"
+git push origin v4.4.1
 
 # 2. 创建 GitHub Release
-gh release create v4.4.0 \
-  --title "星衍放射质控软件 v4.4.0" \
+gh release create v4.4.1 \
+  --title "星衍放射质控软件 v4.4.1" \
   --notes-file CHANGELOG.md \
   --files "dist/*.exe" "dist/*.dmg" "dist/*.tar.gz"
 ```
@@ -275,8 +275,8 @@ curl http://127.0.0.1:8000/api/v1/version
 ### 7.1 Git 标签
 
 ```bash
-git tag -a v4.4.0 -m "Release v4.4.0 (2026-09-13)"
-git push origin v4.4.0
+git tag -a v4.4.1 -m "Release v4.4.1 (2026-12-17)"
+git push origin v4.4.1
 ```
 
 ### 7.2 版本生命周期
@@ -292,6 +292,12 @@ git push origin v4.4.0
 ### 7.3 发布记录
 
 ```
+v4.4.1 - 2026-12-17
+  修复：.env 行内注释未剥离（照抄 .env.example 即得到坏值）、/qc/llm 与 /qc/full 无限流
+  变更：删除 deps.py 里死掉的 RIS 轮询副本（真实现只在 ris_runtime.py）
+  文档：合规文档二次更正（两套 LLM 栈 / 院内网络通信 / .env 查找路径实测）
+  测试：657 通过 / 11 跳过
+
 v4.3.7 - 2026-09-30
   修复：OCR 模型 LFS 指针进包（装机后 OCR 失效）、数据层源码态库位置分裂、
         备份/恢复链路整体失效、反馈闭环「误报→白名单」空转、导入丢失 dept_id
@@ -313,11 +319,11 @@ v4.3.7 - 2026-09-30
 
 ```bash
 # 1. 撤回 GitHub Release
-gh release delete v4.4.0 --yes
+gh release delete v4.4.1 --yes
 
 # 2. 删除标签
-git tag -d v4.4.0
-git push origin :refs/tags/v4.4.0
+git tag -d v4.4.1
+git push origin :refs/tags/v4.4.1
 
 # 3. 恢复版本号
 # src/version.py: APP_VERSION = "4.3.5"

@@ -76,6 +76,9 @@ def qc_llm(req: CheckReq, request: Request,
         raise HTTPException(400, "report 不能为空")
     if len(req.report) > 20000:
         raise HTTPException(413, "报告文本过长（上限 20000 字符）")
+    ip = request.client.host if request.client else ""
+    if not _qc_rate_ok(ip):
+        raise HTTPException(429, "质控请求过于频繁，请稍后重试")
     from llm_qc import run_full_qc
     result = run_full_qc(req.report, req.meta, run_rules=False, run_llm=True)
     return _envelope(True, "OK", {
@@ -96,6 +99,9 @@ def qc_full(req: CheckReq, request: Request,
         raise HTTPException(400, "report 不能为空")
     if len(req.report) > 20000:
         raise HTTPException(413, "报告文本过长（上限 20000 字符）")
+    ip = request.client.host if request.client else ""
+    if not _qc_rate_ok(ip):
+        raise HTTPException(429, "质控请求过于频繁，请稍后重试")
     from llm_qc import run_full_qc
     result = run_full_qc(req.report, req.meta, run_rules=True, run_llm=True)
     return _envelope(True, "OK", {

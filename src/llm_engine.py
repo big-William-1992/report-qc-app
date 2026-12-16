@@ -22,19 +22,34 @@ from typing import List, Optional
 from engine import Finding
 
 # ---------- .env 自动加载（优先级：环境变量 > .env 文件 > 默认值） ----------
+def parse_env_text(text: str) -> dict:
+    """解析 .env 文本为 dict（不落 os.environ，便于测试）。
+
+    解析规则（2026-12-17 修）：`#` 前有空白视为行内注释并剥掉，否则保留。
+    此前不剥注释，`QC_LLM_TIMEOUT=30   # 超时` 会整串当作值，
+    下游 int() 直接 ValueError —— .env.example 的写法正好全中。
+    值里不带空白的 `#`（如密码、URL fragment）仍原样保留。
+    """
+    out: dict = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" in line:
+            k, _, v = line.partition("=")
+            v = re.split(r"\s+#", v, maxsplit=1)[0]
+            out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
 def _load_env():
     """从项目根目录加载 .env 文件（不存在则静默跳过）。"""
     import pathlib
     for p in (pathlib.Path(__file__).resolve().parent.parent / ".env",
               pathlib.Path.cwd() / ".env"):
         if p.is_file():
-            for line in p.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if "=" in line:
-                    k, _, v = line.partition("=")
-                    os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+            for k, v in parse_env_text(p.read_text(encoding="utf-8")).items():
+                os.environ.setdefault(k, v)
             break
 
 _load_env()
