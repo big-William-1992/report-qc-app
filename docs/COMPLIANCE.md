@@ -157,7 +157,7 @@ RIS 缺列容错、入库归属防篡改。
 
 | # | 通道 | 代码位置 | 默认 | 发出去的内容 | 关闭方式 |
 |---|---|---|---|---|---|
-| 1 | 更新检查 | `src/update_check.py`<br>`src/auto_updater.py` | **开** | GitHub API 请求：User-Agent `xingyan-qc-update` + 仓库路径。**不含任何患者数据、不含工号、不含机器指纹** | 设 `QC_UPDATE_LOCAL_DIR`（走离线目录，完全不联网）；或直接断网（失败静默，不影响任何功能） |
+| 1 | 更新检查 | `src/update_check.py`<br>`src/auto_updater.py` | **开** | GitHub API 请求：User-Agent `xingyan-qc-update`（固定串，不是机器标识）+ 仓库路径。**不含任何患者数据、不含工号、不含机器指纹**。⚠️ 任何联网请求都会让 GitHub 看到本院**公网出口 IP**，这是网络层固有的，代码无法消除 | 设 `QC_UPDATE_LOCAL_DIR`（`/api/v1/update/check` 会先判该开关，走离线目录，不发起请求）；或直接断网（失败静默，不影响任何功能） |
 | 2 | 云端 LLM | `src/llm_engine.py`<br>`src/llm_client.py` | **关**（`QC_ENGINE` 默认 `rule`） | ⚠️ **完整报告正文 + 患者元数据**（栈 A：姓名/性别/年龄/检查方式/部位；栈 B：**整个 meta 字典**原样 JSON 序列化） | **两套栈要分别确认**，详见 §4.1.1：栈 A 不设 `QC_ENGINE=api`/`QC_LLM_API_KEY`；栈 B 不放 `src/llm_config.json`。院内可用 `QC_ENGINE=local` 走本地 ollama（`localhost:11434`） |
 
 **核对命令**（安全科可自行执行，两条都要跑）：
