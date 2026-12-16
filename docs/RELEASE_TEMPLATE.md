@@ -23,11 +23,18 @@
 - **方式二**：终端执行 `xattr -cr /Applications/ReportQcApp.app` 后正常打开。
 
 ### 数据说明
-- 软件**完全离线运行**，所有报告与样本仅存本机，不上传任何网络。
+- 软件**默认本地运行**，报告与样本仅存本机，**默认不上传患者数据**。
+- 仍有两处网络行为，使用者须知情（详见 `docs/COMPLIANCE.md` §4.1）：
+  - 启动后检查更新（访问 `api.github.com`，只带版本号与仓库路径，不含患者数据）；
+    可用 `QC_UPDATE_LOCAL_DIR` 改为离线更新，或直接断网。
+  - 若由管理员显式配置云端 LLM（`QC_ENGINE=api` + API Key），报告正文会发往该服务商。
+    **院内部署不得开启**，除非已过伦理与安全审批。
 - 样本库位于：`%APPDATA%/MedicalReportQC/`（Windows）或用户目录（macOS）。
 
 ## 免责声明
-本软件为科研 / 教学辅助工具，**非医疗器械**，不替代执业医师诊断。使用风险由使用者自行承担。基于 MIT License 发布。
+本软件为科研 / 教学辅助工具，**非医疗器械**，不替代执业医师诊断。使用风险由使用者自行承担。
+许可为 **PolyForm Noncommercial License 1.0.0**（非商业免费；商业使用需另行授权，
+见 `LICENSE` 与 `NOTICE.md`）。
 
 ## 反馈
 误报、建议、问题请提交 GitHub Issues。

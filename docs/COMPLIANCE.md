@@ -1,7 +1,7 @@
 # 等保与合规说明 · v4.4.0
 
 > **用途**：交付医院（信息科 / 安全科 / 医务科）审阅。
-> 版本：v4.4.0 · 更新日期：2026-12-15
+> 版本：v4.4.0 · 更新日期：2026-12-17
 > 所有条目均以代码为准（含文件路径），可逐条核对。
 >
 > 配套文档：`DELIVERY_HARDENING.md`（部署/备份/回滚）、`ACTIVATION.md`（发卡）、
@@ -12,8 +12,40 @@
 ## 0. 一句话结论
 
 本软件为**单机部署的桌面应用 + 本地 HTTP 服务**（FastAPI + pywebview 同进程），
-数据**不出本院**：所有数据落本院磁盘，错误与反馈只写本地 JSONL，**无任何外联网
-通道**（远程上报功能从未实现，代码里也读不出来）。
+数据默认全部落本院磁盘。**默认配置下（`QC_ENGINE=rule`）不发送任何患者数据到院外。**
+
+外联**共 2 类，均可关闭**，且**没有一类是默认开启的患者数据传输**：
+
+| # | 通道 | 默认 | 发出去的内容 | 关闭方式 |
+|---|---|---|---|---|
+| 1 | 更新检查（`api.github.com`） | **开启** | 仅 User-Agent 与仓库路径；**不含任何患者数据** | 设 `QC_UPDATE_LOCAL_DIR` 走离线更新，或断网（失败静默） |
+| 2 | 云端 LLM（默认 `dashscope.aliyuncs.com`） | **关闭** | ⚠️ **患者姓名/性别/年龄 + 完整报告正文** | 两套栈要分别确认关闭：栈 A 不设 `QC_ENGINE=api`；栈 B 不放 `src/llm_config.json`（详见 §4.1.1） |
+
+> ⚠️ **本节初版（2026-12-15 上午）曾写「无任何外联网通道」，那是错的。**
+> 实际存在上述两类通道，其中云端 LLM 会把报告正文连同患者姓名发往院外。
+> 已按代码事实更正 —— 这类声明必须能被 `grep` 验证，不能凭印象写。
+>
+> 同日后续核查又发现：云端 LLM 有**两套互相独立的配置栈**（环境变量 / `llm_config.json`），
+> 初版只写了前者。只查 `QC_ENGINE` 会漏掉 `/qc/llm`、`/qc/full` 两个端点。
+
+**部署到医院的硬性要求**：
+
+| 项 | 要求 | 验收方式 |
+|---|---|---|
+| `QC_ENGINE` | 必须保持 `rule`（默认）或 `local`（院内 ollama）。云端 LLM 涉及患者数据出境，须单独过伦理与安全审批。 | 环境变量中 `QC_ENGINE` 为 `rule`/`local`，且 `QC_LLM_API_KEY` 为空 |
+| `.env` 文件 | **不应存在**。它改不动 `QC_ENGINE`（`deps.py` 在 import 时就定死了），但能改写 `QC_LLM_API_KEY` / `QC_LLM_BASE_URL` —— 一旦云端模式已开，就能把数据改道到任意服务器（§4.1.1）。 | 安装目录与启动工作目录均无 `.env` |
+| `src/llm_config.json` | 必须**不存在**（这是另一套 LLM 栈的配置入口，见 §4.1.1 栈 B）。 | 安装目录 `src/` 下无此文件；它会被打进 exe，所以**构建机上也不能有** |
+| 更新检查 | 默认开启，但**不含患者数据**。若院方要求零外联，须设 `QC_UPDATE_LOCAL_DIR`（离线目录）或防火墙阻断 `api.github.com`。 | 断网启动软件，确认质控/保存/查询功能不受影响 |
+| RIS 轮询 | 默认 `enabled=False`。若开启，必须同时确认 `QC_ENGINE` 为 `rule`/`local` —— 两者同时开启即构成报告正文自动外发（见 §4.1.1）。 | 查 `<用户数据目录>/ris_poll.json` 的 `enabled` 与 `auto_qc` |
+| PACS 推送 | 由 PACS 侧主动 POST，频率由 PACS 决定。同样受 `QC_ENGINE` 约束。 | 同上，确认引擎为规则模式 |
+
+**现场验收清单**（信息科 / 安全科逐项打勾；账号/网络/数据等完整排查见 `DELIVERY_HARDENING.md` §0.8）：
+
+- [ ] `QC_ENGINE` 未设为 `api`，`QC_LLM_API_KEY` 为空
+- [ ] 安装目录与启动目录均无 `.env`；安装目录 `src/` 下无 `llm_config.json`
+- [ ] `ris_poll.json` 的 `enabled` 为 `false`（或 `auto_qc` 为 `false`）
+- [ ] 确认更新策略：接受默认检查，或已设 `QC_UPDATE_LOCAL_DIR`
+- [ ] 登录失败锁定与接口限流参数已按院方要求复核
 
 本轮新增三项合规能力（自动锁定、保留期清理、责任到人），均已上线并带自动化回归。
 
@@ -116,13 +148,143 @@ RIS 缺列容错、入库归属防篡改。
 
 ## 4. 数据不出口（等保：数据传输 / 数据脱敏）
 
-### 4.1 无外联网通道
+### 4.1 外联通道清单（全量，可 `grep` 核对）
 
-- 错误报告**只写本地 JSONL**（`src/error_reporter.py`）。
+**先说结论：错误上报/使用统计没有任何网络通道；但软件整体不是"零外联"。**
+共 2 条外联，都列出如下：
+
+| # | 通道 | 代码位置 | 默认 | 发出去的内容 | 关闭方式 |
+|---|---|---|---|---|---|
+| 1 | 更新检查 | `src/update_check.py`<br>`src/auto_updater.py` | **开** | GitHub API 请求：User-Agent `xingyan-qc-update` + 仓库路径。**不含任何患者数据、不含工号、不含机器指纹** | 设 `QC_UPDATE_LOCAL_DIR`（走离线目录，完全不联网）；或直接断网（失败静默，不影响任何功能） |
+| 2 | 云端 LLM | `src/llm_engine.py`<br>`src/llm_client.py` | **关**（`QC_ENGINE` 默认 `rule`） | ⚠️ **完整报告正文** + 系统提示词 | 不设 `QC_ENGINE=api` 与 `QC_LLM_API_KEY` 即永不启用；院内可用 `QC_ENGINE=local` 走本地 ollama（`localhost:11434`） |
+
+**核对命令**（安全科可自行执行）：
+
+```bash
+grep -rnE 'urllib\.request|httpx\.(post|get)|requests\.(post|get)' src server | grep -v test
+# 应只命中：auto_updater.py / update_check.py / llm_engine.py / llm_client.py
+```
+
+**错误上报确实不联网**：
+
+- 错误报告**只写本地 JSONL**（`src/error_reporter.py`，249 行，无 `urllib`/`httpx`/`requests` 导入）。
 - `QC_ERROR_REPORT_URL` 仍会被读取（向后兼容），但设置了也**不会**发数据。
-- `get_stats()` 如实返回 `remote_upload: "not_implemented"` —— 配置了什么都不会静默变成"以为在上报"。
+- `get_stats()` 如实返回 `remote_upload: "not_implemented"`。
+- `tests/test_error_reporter_privacy.py::test_reporter_never_uploads` 断言模块内不存在网络请求代码。
 
-> 历史问题：文档曾把该变量描述为可用的上传地址，与实际不符（2026-09-30 已更正）。
+> 历史问题：文档曾把 `QC_ERROR_REPORT_URL` 描述为可用的上传地址，与实际不符（2026-09-30 已更正）。
+
+### 4.1.1 ⚠️ 云端 LLM 的合规红线
+
+本软件有**两套互相独立的 LLM 栈**，都会把报告原文发出去。院方核对时必须两套都查。
+
+#### 栈 A：`LLMEngine`（`src/llm_engine.py`）—— 只认环境变量
+
+由 `QC_ENGINE=api|local` 切换。`_build_user_prompt()` 拼进去的不只是正文：
+
+```python
+parts = [f"患者信息：{meta.get('patient','未知')}，{meta.get('gender','未知')}，{meta.get('age','未知')}岁"]
+parts.append(f"检查方式：{meta.get('modality','未知')}")
+parts.append(f"检查部位：{meta.get('applied_site','未知')}")
+parts.append("报告正文：")
+parts.append(report)        # ← 原文，未脱敏
+```
+
+**患者姓名、性别、年龄、检查部位 + 完整报告正文**，全部明文进 prompt。
+而 `QC_LLM_BASE_URL` 的**默认值**就是 `https://dashscope.aliyuncs.com/compatible-mode/v1`
+—— 不需要额外配 URL，默认指向阿里云。
+
+⚠️ 该模块在 import 时执行 `_load_env()`，会**静默读取 `.env`**
+（`os.environ.setdefault`，不覆盖已有变量），查找顺序：
+`<llm_engine.py 上级目录>/.env`（源码态即项目根）、`<当前工作目录>/.env`，
+**只加载第一个存在的文件**。
+
+实测（2026-12-17）它的影响边界比直觉窄，但也有真实风险：
+
+- **`.env` 里的 `QC_ENGINE=api` 不会让服务端切到云端。** `server/deps.py` 在 import 时
+  就从真实环境变量读定 `QC_ENGINE`（`server/deps.py:12`），而 `llm_engine` 只在该值不是 `rule`
+  时才会被 import —— `.env` 加载得太晚，改不动这个开关。
+- **但 `.env` 能改写 `QC_LLM_API_KEY` / `QC_LLM_BASE_URL`。** 一旦运维用真实环境变量
+  开了 `QC_ENGINE=api`，`llm_engine` 加载时 `.env` 会补上（真实环境未设的）Key 与地址。
+  也就是说：**报告发往哪个服务器，`.env` 说得上话** —— 可以把它改道到任意第三方。
+- 对直接 `import llm_engine` 的工具脚本（`tools/` 下的评测脚本），`.env` 里的
+  `QC_ENGINE` 是生效的。
+
+所以交付时确认“没有 `.env`”，防的不是开关被打开，而是**已打开的云端数据流被改道**。
+
+（打包配置 `build/report_qc.spec` 的 datas 只收 `src/`、`server/`、`web/`、`assets/` 白名单，
+不含根目录 `.env`；但现场手工放进 `.env` 的机器不会被任何提示拦住。）
+
+#### 栈 B：`llm_client` / `llm_qc`（`src/llm_client.py`）—— 读 `src/llm_config.json`
+
+由 `POST /api/v1/qc/llm` 与 `POST /api/v1/qc/full` 触发（`server/routes/route_qc.py`）。
+配置优先级：函数入参 > `src/llm_config.json` > 环境变量 `LLM_PROVIDER`/`LLM_API_BASE`/`LLM_API_KEY`。
+`provider` 默认 `ollama`（`localhost:11434`），但 `provider` 可配成 `cloud`/`openai`/`vllm`
+指向任意 `api_base`。同样把正文送进 prompt（`build_qc_prompt`）。
+
+当前前端没有调用这两个端点（全仓 `grep -rn 'qc/llm\|qc/full' web/` 无命中），
+但**接口是注册且可用的**（`server/main.py:915` `app.include_router(_router_qc)`），且只需登录鉴权，
+任何院内客户端都能调。不要因为"界面上看不到入口"就认为它不存在。
+
+（2026-12-17 起这两个端点与 `/qc/check` 一样受 `QC_RATE_PER_MIN` 限流——此前它们没有，
+而它们恰恰是最费钱、最会外发数据的端点。）
+
+#### 三条会自动外发的后台通路
+
+| 通路 | 触发方式 | 走哪套 LLM | 频率 |
+|---|---|---|---|
+| RIS 轮询 | `ris_poll.json` 的 `enabled`（**默认 `False`**） | 栈 A（`deps._run_qc` 按 `QC_ENGINE`） | 每 `interval_min`（默认 30 分钟）一轮，每轮最多 `limit`（默认 50）条 |
+| PACS 推送 | PACS 侧主动 `POST /api/v1/push/report` | 栈 A（同上） | 由 PACS 决定 |
+| `/qc/llm`、`/qc/full` | 任意已登录客户端调用 | 栈 B（读 `llm_config.json`） | 由调用方决定 |
+
+**最危险的组合（必须避免）**：
+
+```
+QC_ENGINE=api   +   RIS 轮询已开启（enabled=True）
+  →  server/deps.py::_run_qc 走 LLMEngine
+  →  每 30 分钟拉最多 50 份报告，报告正文 + 患者姓名/性别/年龄
+     逐条发往 dashscope.aliyuncs.com
+  →  没有数量上限之外的闸门、没有二次确认、没有外发审计
+```
+
+**这个组合需要两个人为动作才会成立，不是默认状态**，请按实际配置核对：
+
+| 前提 | 默认值 | 谁打开 | 位置 |
+|---|---|---|---|
+| `QC_ENGINE=api` + `QC_LLM_API_KEY` | `rule` / 空 | 运维改**真实环境变量**（`.env` 改不动这个开关，但能改 Key 与地址，见上） | 部署配置 |
+| RIS 轮询 `enabled` | **`False`** | 管理员在界面里开 | `<用户数据目录>/ris_poll.json` |
+| RIS 轮询 `auto_qc`（开轮询后是否顺带质控） | `True` | 默认跟随轮询开启 | 同上 |
+| `src/llm_config.json` 存在且 `provider` 为 `cloud` | 文件不存在 | 手工放入 | 安装目录 `src/` |
+
+只要 `QC_ENGINE` 保持默认 `rule`、且没有 `llm_config.json`，上述通路跑的都是本地规则引擎，
+**不发数据出去**。风险出现在"为了用大模型改质控引擎，顺手把 RIS 轮询也开了"这个场景。
+
+#### 唯一不受影响的是界面质控按钮
+
+`/api/v1/qc/check`（`qc_runtime._run_qc`）**硬编码走规则引擎**、不看 `QC_ENGINE`。
+所以即使误配 `api`，医师在界面上点"立即质控"也不会外发 —— 但不要把这当成安全边界，
+后台通路照样会发。
+
+**给院方的硬性要求**：
+
+- 除非完成「患者数据出境」的伦理与安全审批，**`QC_ENGINE` 必须保持 `rule`（默认）或 `local`**。
+- 交付时确认安装目录下**不存在** `src/llm_config.json`，也**不存在** `.env`
+  （前者会被打进 exe —— `build/report_qc.spec` 整目录收 `src/`，所以**构建机上也不能有**；
+  CI 从 git 干净检出，天然没有，本地打包前请自己查一眼）。
+- 若院方要求零外联，还要同时设置 `QC_UPDATE_LOCAL_DIR` 走离线更新，
+  或在防火墙阻断 `api.github.com` 与 `dashscope.aliyuncs.com`（前者静默失败不影响功能）。
+- 打包配置 `deploy/winsw-report-qc.xml` 与 `deploy/systemd-report-qc.service` 已显式
+  `QC_ENGINE=rule`，这是正确做法，不要改。
+
+**给研发的待办（尚未实现）**：
+
+- [ ] `QC_ENGINE=api` 与 RIS/PACS 自动质控同时启用时，应该**拒绝启动或显著告警**，
+  而不是默默发数据。当前没有任何守卫（`grep -rn 'PHI' src/llm_engine.py` 为空）。
+- [ ] 云端 LLM 模式应有独立的二次确认开关（如 `QC_LLM_CLOUD_CONSENT=1`），
+  且默认关闭，不能只靠"没人去设 `QC_LLM_API_KEY`"。
+- [ ] `_load_env()` 静默读 `.env` 应改为只在显式开发模式下生效，或启动时打印实际生效的配置来源。
+- [ ] `/qc/llm`、`/qc/full` 走的是另一套配置来源，应有与栈 A 一致的守卫。
+- [ ] 外发动作（无论哪套栈）应**写审计日志**（当前零记录，事后无法回答"发过多少份"）。
 
 ### 4.2 写入前的脱敏（双保险）
 
