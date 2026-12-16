@@ -189,3 +189,58 @@ def test_no_duplicate_rule_implementations():
             owners.setdefault(name, []).append(os.path.basename(path))
     dup = {k: v for k, v in owners.items() if len(v) > 1}
     assert not dup, f"规则实现重复（MRO 只生效一个，另一个是死代码）：{dup}"
+
+
+def test_ris_poll_defined_in_one_place():
+    """RIS 轮询只能有 server/ris_runtime.py 一份实现。
+
+    2026-12-17 删掉的实例：`server/deps.py` 里有一整份 `_poll_path`/`_poll_config`/
+    `_save_poll_config`/`_ris_poll_once`/`datetime_now_iso`，**没有任何调用者** ——
+    真正在跑的是 ris_runtime 那份。被删的那份少了三样东西：互斥锁（并发轮询会重复
+    入库）、`dept_id` 归属、入库失败留痕。这类副本最危险的地方不是占空间，而是
+    有人改错地方 —— 改了不生效，还会以为已经修好。
+    """
+    import glob
+    owners = {}
+    for path in glob.glob(os.path.join(_ROOT, "server", "**", "*.py"), recursive=True):
+        src = open(path, encoding="utf-8").read()
+        for name in re.findall(r"^def\s+_?(ris_poll_once|poll_config|save_poll_config|poll_path)\b",
+                               src, re.M):
+            # 归一化掉前导下划线：`_ris_poll_once` 与 `ris_poll_once` 是同一个实现
+            # （私有/公开改名不改变"重复实现"这件事）。
+            owners.setdefault(name, []).append(os.path.relpath(path, _ROOT))
+    dup = {k: v for k, v in owners.items() if len(v) > 1}
+    assert not dup, f"RIS 轮询实现重复（只有 ris_runtime 那份会跑）：{dup}"
+    assert "ris_poll_once" in owners, "ris_runtime.py 的 ris_poll_once 不见了？守卫需要它做锚点"
+
+
+def test_qc_compute_endpoints_all_rate_limited():
+    """所有「跑质控计算」的端点都必须限流（CPU/费用密集型）。
+
+    2026-12-17 实例：`/api/v1/qc/llm` 与 `/api/v1/qc/full` 会真的调 LLM
+    （云端模式产生费用、且把报告正文发出去），却没走 `_qc_rate_ok` ——
+    而更便宜的 `/qc/check`、`/qc/batch` 都有。这类遗漏不会报错，只会被刷爆。
+    """
+    import ast
+    path = os.path.join(_ROOT, "server", "routes", "route_qc.py")
+    tree = ast.parse(open(path, encoding="utf-8").read())
+
+    compute_paths = {"/api/v1/qc/check", "/api/v1/qc/batch",
+                     "/api/v1/qc/llm", "/api/v1/qc/full"}
+    found = {}
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for dec in node.decorator_list:
+            if not (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)):
+                continue
+            route = dec.args[0].value if dec.args and isinstance(dec.args[0], ast.Constant) else None
+            if route in compute_paths:
+                called = {n.func.id for n in ast.walk(node)
+                          if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+                found[route] = "_qc_rate_ok" in called
+
+    missing_routes = compute_paths - set(found)
+    assert not missing_routes, f"这些质控端点不见了（改名/删除？）：{sorted(missing_routes)}"
+    unguarded = sorted(r for r, ok in found.items() if not ok)
+    assert not unguarded, f"这些质控端点没有限流（_qc_rate_ok）：{unguarded}"

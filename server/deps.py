@@ -2,14 +2,11 @@
 
 import os
 import time
-import hashlib
 import json
 import threading
 from typing import Dict, Any
 
 import engine
-import ris
-import samplelib
 
 # LLM 引擎模式（环境变量控制）
 QC_ENGINE = os.environ.get("QC_ENGINE", "rule")  # rule | api | local
@@ -81,114 +78,11 @@ def _run_qc(report: str, meta: dict, auto_fix: bool) -> dict:
         data["fixed"] = {"fixed_text": fixed_text, "n_fixed": n_fixed,
                          "n_manual": n_manual, "details": details}
     return data
-_OCR_MAX_BYTES = int(os.environ.get("QC_OCR_MAX_BYTES", str(20 * 1024 * 1024)))
-_POLL_PATH = None
-def _poll_path() -> str:
-    global _POLL_PATH
-    if _POLL_PATH is None:
-        _POLL_PATH = os.path.join(_appdata_dir(), "ris_poll.json")
-    return _POLL_PATH
-_POLL_DEFAULT = {
-    "enabled": False,          # 轮询总开关
-    "interval_min": 30,        # 拉取间隔（分钟）
-    "limit": 50,               # 每次最多拉取条数
-    "auto_qc": True,           # 拉取后自动质控入库
-    "auto_enqueue": True,      # 同时进待质控队列（医师复核）
-    "last_run": "",            # 上次成功运行时间（ISO）
-    "last_count": 0,           # 上次新增数量
-    "last_error": "",          # 最近一次错误信息
-    "seen": [],                # 已处理报告正文 MD5 指纹（去重）
-}
-def _poll_config() -> dict:
-    cfg = dict(_POLL_DEFAULT)
-    cfg["seen"] = list(cfg["seen"])
-    try:
-        with open(_poll_path(), encoding="utf-8") as fh:
-            data = json.load(fh) or {}
-        for k in _POLL_DEFAULT:
-            if k in data:
-                cfg[k] = data[k]
-    except Exception:
-        pass
-    return cfg
-def _save_poll_config(cfg: dict) -> None:
-    try:
-        os.makedirs(os.path.dirname(_poll_path()), exist_ok=True)
-        with open(_poll_path(), "w", encoding="utf-8") as fh:
-            json.dump(cfg, fh, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
-def _ris_poll_once(manual: bool = False) -> dict:
-    """执行一次轮询：拉取 RIS → 质控 → 入库 + 入队。返回统计。"""
-    cfg = _poll_config()
-    config = ris.load_config()
-    if not config.get("host"):
-        raise RuntimeError("RIS 连接未配置，请在 RIS 直连页填写并测试连接")
-    reports = ris.fetch_reports(config, limit=int(cfg.get("limit", 50)))
-    new_reports = []
-    if not reports:
-        new_count = 0
-    else:
-        seen = set(cfg.get("seen") or [])
-        new_reports = []
-        for r in reports:
-            norm = "".join((r.get("report_text") or "").split())
-            if not norm:
-                continue
-            h = hashlib.md5(norm.encode("utf-8", "ignore")).hexdigest()
-            if h in seen:
-                continue
-            seen.add(h)
-            new_reports.append(r)
-        cfg["seen"] = list(seen)[-5000:]   # 仅保留最近 5000 指纹，防无限膨胀
-        new_count = len(new_reports)
-        emp_id = "ris-poll"
-        if cfg.get("auto_qc"):
-            for r in new_reports:
-                try:
-                    qc = _run_qc(r.get("report_text") or "", {
-                        "patient": r.get("patient", ""), "gender": r.get("gender", ""),
-                        "age": r.get("age", ""), "modality": r.get("modality", ""),
-                        "applied_site": r.get("applied_site", ""),
-                    }, False)
-                    findings = []
-                    for f in qc.get("findings") or []:
-                        findings.append(engine.Finding(
-                            rule_id=f.get("rule_id", ""), error_type=f.get("error_type", ""),
-                            severity=f.get("severity", "low"), message=f.get("message", ""),
-                            snippet=f.get("snippet", ""),
-                            span=tuple(f.get("span", (-1, -1))),
-                            suggestion=f.get("suggestion", "")))
-                    samplelib.save_sample(
-                        r.get("report_text") or "",
-                        {"patient": r.get("patient", ""), "gender": r.get("gender", ""),
-                         "age": r.get("age", ""), "modality": r.get("modality", ""),
-                         "applied_site": r.get("applied_site", "")},
-                        findings, qc.get("score") or {},
-                        anonymize=False, user_id=emp_id)
-                except Exception:
-                    continue
-        if cfg.get("auto_enqueue"):
-            for r in new_reports:
-                try:
-                    _queue_add_text(r.get("report_text") or "",
-                                    {"patient": r.get("patient", ""),
-                                     "gender": r.get("gender", ""),
-                                     "age": r.get("age", ""),
-                                     "modality": r.get("modality", ""),
-                                     "applied_site": r.get("applied_site", "")},
-                                    source="RIS轮询")
-                except Exception:
-                    continue
-    cfg["last_run"] = datetime_now_iso()
-    cfg["last_count"] = new_count
-    cfg["last_error"] = ""
-    _save_poll_config(cfg)
-    return {"count": new_count, "total_seen": len(cfg.get("seen") or []),
-            "last_run": cfg["last_run"], "new_reports": new_reports[:5]}
-def datetime_now_iso() -> str:
-    import datetime as _dt
-    return _dt.datetime.now().isoformat(timespec="seconds")
+# 2026-12-17 删除：本文件曾有一整份 RIS 轮询实现（_poll_path/_poll_config/
+# _save_poll_config/_ris_poll_once/datetime_now_iso），但**没有任何调用者** ——
+# 真正在跑的是 server/ris_runtime.py::ris_poll_once（带互斥锁、写 dept_id 归属、
+# 入库失败留痕）。那份副本三样都没有，一旦有人改错地方就会「改了不生效」，
+# 且若被误接回路由会静默丢掉科室归属。见 AGENTS.md §7「单一实现」。
 def _queue_add_text(text: str, meta: dict, source: str = "RIS轮询"):
     """入队（转调 core.queue_add_text —— 唯一实现）。返回条目 id 或 None。
 

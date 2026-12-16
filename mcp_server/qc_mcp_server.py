@@ -23,7 +23,6 @@ import os
 import sys
 import json
 import logging
-import contextlib
 
 # ── 0) 协议帧无关的路径与日志准备 ──────────────────────────────────
 _HERE = os.path.dirname(os.path.abspath(__file__))
