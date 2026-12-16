@@ -156,7 +156,7 @@ RIS 缺列容错、入库归属防篡改。
 | # | 通道 | 代码位置 | 默认 | 发出去的内容 | 关闭方式 |
 |---|---|---|---|---|---|
 | 1 | 更新检查 | `src/update_check.py`<br>`src/auto_updater.py` | **开** | GitHub API 请求：User-Agent `xingyan-qc-update` + 仓库路径。**不含任何患者数据、不含工号、不含机器指纹** | 设 `QC_UPDATE_LOCAL_DIR`（走离线目录，完全不联网）；或直接断网（失败静默，不影响任何功能） |
-| 2 | 云端 LLM | `src/llm_engine.py`<br>`src/llm_client.py` | **关**（`QC_ENGINE` 默认 `rule`） | ⚠️ **完整报告正文** + 系统提示词 | 不设 `QC_ENGINE=api` 与 `QC_LLM_API_KEY` 即永不启用；院内可用 `QC_ENGINE=local` 走本地 ollama（`localhost:11434`） |
+| 2 | 云端 LLM | `src/llm_engine.py`<br>`src/llm_client.py` | **关**（`QC_ENGINE` 默认 `rule`） | ⚠️ **完整报告正文 + 患者元数据**（栈 A：姓名/性别/年龄/检查方式/部位；栈 B：**整个 meta 字典**原样 JSON 序列化） | **两套栈要分别确认**，详见 §4.1.1：栈 A 不设 `QC_ENGINE=api`/`QC_LLM_API_KEY`；栈 B 不放 `src/llm_config.json`。院内可用 `QC_ENGINE=local` 走本地 ollama（`localhost:11434`） |
 
 **核对命令**（安全科可自行执行）：
 
@@ -195,9 +195,21 @@ parts.append(report)        # ← 原文，未脱敏
 —— 不需要额外配 URL，默认指向阿里云。
 
 ⚠️ 该模块在 import 时执行 `_load_env()`，会**静默读取 `.env`**
-（`os.environ.setdefault`，不覆盖已有变量），查找顺序：
-`<llm_engine.py 上级目录>/.env`（源码态即项目根）、`<当前工作目录>/.env`，
-**只加载第一个存在的文件**。
+（`os.environ.setdefault`，不覆盖已有变量），查找顺序是
+`<llm_engine.py 所在目录的上级>/.env`，再是 `<当前工作目录>/.env`，
+**只加载第一个存在的文件**。两种形态下第一个位置都落在「安装目录 / 项目根」：
+
+| 形态 | `__file__` | 第一个查找位置 | 第二个 |
+|---|---|---|---|
+| 源码运行 | `<项目>/src/llm_engine.py` | `<项目>/.env` | 启动时的工作目录 |
+| 打包后（onedir） | `<安装目录>/_internal/llm_engine.py` | `<安装目录>/.env` | 启动时的工作目录 |
+
+> 打包态这一行是实测的（PyInstaller 6.22 onedir 最小样例）：模块从 PYZ 导入时
+> `__file__` 是 `_internal/<模块名>.py`，所以 `parent.parent` 正好是安装目录根 ——
+> 与源码态的「项目根」对齐。**不是** `_internal/.env`（那里的 `src/llm_engine.py`
+> 只是 datas 副本，不会被 import）。
+
+所以现场要查两个地方：**安装目录根**，以及双击启动时的**当前工作目录**。
 
 实测（2026-12-17）它的影响边界比直觉窄，但也有真实风险：
 
@@ -220,7 +232,8 @@ parts.append(report)        # ← 原文，未脱敏
 由 `POST /api/v1/qc/llm` 与 `POST /api/v1/qc/full` 触发（`server/routes/route_qc.py`）。
 配置优先级：函数入参 > `src/llm_config.json` > 环境变量 `LLM_PROVIDER`/`LLM_API_BASE`/`LLM_API_KEY`。
 `provider` 默认 `ollama`（`localhost:11434`），但 `provider` 可配成 `cloud`/`openai`/`vllm`
-指向任意 `api_base`。同样把正文送进 prompt（`build_qc_prompt`）。
+指向任意 `api_base`。prompt 里不只有正文：`build_qc_prompt()` 会把整个 `meta` 字典
+原样 `json.dumps` 进去（【患者/登记信息】段），比栈 A 的字段白名单发得更多。
 
 当前前端没有调用这两个端点（全仓 `grep -rn 'qc/llm\|qc/full' web/` 无命中），
 但**接口是注册且可用的**（`server/main.py:915` `app.include_router(_router_qc)`），且只需登录鉴权，
