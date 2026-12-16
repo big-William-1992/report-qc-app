@@ -14,7 +14,8 @@
 本软件为**单机部署的桌面应用 + 本地 HTTP 服务**（FastAPI + pywebview 同进程），
 数据默认全部落本院磁盘。**默认配置下（`QC_ENGINE=rule`）不发送任何患者数据到院外。**
 
-外联**共 2 类，均可关闭**，且**没有一类是默认开启的患者数据传输**：
+**出公网的通道共 2 条，均可关闭**，且**没有一条是默认开启的患者数据传输**
+（另有 3 条只在院内网络内的通信，见 §4.1.2）：
 
 | # | 通道 | 默认 | 发出去的内容 | 关闭方式 |
 |---|---|---|---|---|
@@ -151,19 +152,29 @@ RIS 缺列容错、入库归属防篡改。
 ### 4.1 外联通道清单（全量，可 `grep` 核对）
 
 **先说结论：错误上报/使用统计没有任何网络通道；但软件整体不是"零外联"。**
-共 2 条外联，都列出如下：
+
+**出公网的通道共 2 条**（都列在下面）；另有 3 条**只在院内网络内**的通信，见 §4.1.2。
 
 | # | 通道 | 代码位置 | 默认 | 发出去的内容 | 关闭方式 |
 |---|---|---|---|---|---|
 | 1 | 更新检查 | `src/update_check.py`<br>`src/auto_updater.py` | **开** | GitHub API 请求：User-Agent `xingyan-qc-update` + 仓库路径。**不含任何患者数据、不含工号、不含机器指纹** | 设 `QC_UPDATE_LOCAL_DIR`（走离线目录，完全不联网）；或直接断网（失败静默，不影响任何功能） |
 | 2 | 云端 LLM | `src/llm_engine.py`<br>`src/llm_client.py` | **关**（`QC_ENGINE` 默认 `rule`） | ⚠️ **完整报告正文 + 患者元数据**（栈 A：姓名/性别/年龄/检查方式/部位；栈 B：**整个 meta 字典**原样 JSON 序列化） | **两套栈要分别确认**，详见 §4.1.1：栈 A 不设 `QC_ENGINE=api`/`QC_LLM_API_KEY`；栈 B 不放 `src/llm_config.json`。院内可用 `QC_ENGINE=local` 走本地 ollama（`localhost:11434`） |
 
-**核对命令**（安全科可自行执行）：
+**核对命令**（安全科可自行执行，两条都要跑）：
 
 ```bash
+# ① HTTP 客户端（公网通道）
 grep -rnE 'urllib\.request|httpx\.(post|get)|requests\.(post|get)' src server | grep -v test
 # 应只命中：auto_updater.py / update_check.py / llm_engine.py / llm_client.py
+# —— 即「更新检查」与「云端 LLM」两条，没有第三个
+
+# ② 数据库驱动（院内通道 —— 只跑 ① 会漏掉 RIS 直连）
+grep -rnE 'import (pyodbc|pymysql|psycopg2|psycopg)\b' src server | grep -v test
+# 应只命中：src/ris.py （RIS 直连，见 §4.1.2）
 ```
+
+> 步骤 ② 是有意加的：RIS 直连走的是数据库驱动而非 HTTP，只查 `urllib/httpx/requests`
+> 会得出"没有任何网络访问"的错误结论。
 
 **错误上报确实不联网**：
 
@@ -298,6 +309,20 @@ QC_ENGINE=api   +   RIS 轮询已开启（enabled=True）
 - [ ] `_load_env()` 静默读 `.env` 应改为只在显式开发模式下生效，或启动时打印实际生效的配置来源。
 - [ ] `/qc/llm`、`/qc/full` 走的是另一套配置来源，应有与栈 A 一致的守卫。
 - [ ] 外发动作（无论哪套栈）应**写审计日志**（当前零记录，事后无法回答"发过多少份"）。
+
+### 4.1.2 院内网络通信（不出院，但会建连接）
+
+这三条**不经过公网**，但也不是"完全没有任何网络行为"，院方做防火墙/流量审计时需要知道：
+
+| # | 通信 | 默认 | 目标 | 数据 |
+|---|---|---|---|---|
+| 1 | RIS 直连 | **关闭** | 院内 RIS 数据库（SQL Server / MySQL / PostgreSQL，`src/ris.py::_connect`） | 只读查询拉取报告；凭据存在 `ris_config.json` |
+| 2 | PACS 推送 | 无（被动） | 本机监听地址 | 由 PACS 侧 `POST /api/v1/push/report` 推入，软件不发请求 |
+| 3 | 浮动授权心跳 | **关闭**（`QC_FLOATING_LICENSE` 默认 `false`） | `QC_FLOATING_HEARTBEAT_DIR` 指向的共享目录（NFS/SMB/共享盘） | 只写一个 `seat_<机器标识>.json`，内容为时间戳与 PID，**无患者数据、无工号** |
+
+第 3 条容易被漏掉：它是文件写入，不做任何网络请求，但共享目录本身是网络路径
+（`src/license_utils.py::_write_heartbeat`）。单机部署不配 `QC_FLOATING_HEARTBEAT_DIR`
+就完全不会发生。
 
 ### 4.2 写入前的脱敏（双保险）
 
