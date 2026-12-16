@@ -18,7 +18,17 @@ for _p in (os.path.join(_ROOT, "src"), _ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+# ⚠️ llm_engine 在 **import 时**就执行 `_load_env()`，会把仓库根 `.env` 里的键
+# （PUSH_API_KEY / QC_HOST / QC_PORT / QC_CORS_ORIGINS …）写进 os.environ，
+# 污染整个 pytest 会话（AGENTS.md §13）。CI 干净检出没有 .env 所以看不出来，
+# 本地开发机上会静默把真实配置泄进别的测试。这里 import 前后快照并还原。
+_ENV_BEFORE = dict(os.environ)
 from llm_engine import parse_env_text  # noqa: E402
+
+for _k in set(os.environ) - set(_ENV_BEFORE):
+    del os.environ[_k]            # 新增键：删掉
+os.environ.update(_ENV_BEFORE)    # 已有键：还原被 setdefault 之外的任何改动
+del _ENV_BEFORE
 
 
 class TestParseEnvText:
