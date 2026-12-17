@@ -370,37 +370,77 @@ def backup_status(admin: str = Depends(require_admin)):
 def backup_run_now(admin: str = Depends(require_admin)):
     """手动触发一次备份。"""
     import backup as _bk
+    from server.deps import log_audit
     result = _bk.run_backup()
+    ok = not result.get("errors")
+    log_audit(admin, "backup_run",
+              {"ok": ok, "files": len(result.get("files") or []),
+               "errors": (result.get("errors") or [])[:5]}, "local")
     return _envelope(True, "OK", result, "备份完成")
 
 
 @router.post("/api/v1/admin/backup/restore")
 def backup_restore(req: Dict[str, Any], admin: str = Depends(require_admin)):
-    """从指定备份文件恢复数据。"""
+    """从指定备份文件恢复数据。
+
+    ⚠️ 审计留痕在**恢复动作之后**写（2026-12-17 补）：`qc.db` 恢复是整库写回，
+    `audit_log` 就在同一个库里 —— 恢复前的审计行会被备份里的旧数据覆盖，
+    只有写回之后再记的那条才能证明「谁在何时恢复了哪份备份」。此前该端点
+    完全不写审计，等于给了一条无痕回滚（连审计链本身都能一起回滚掉）的通道。
+    """
     import backup as _bk
+    from server import db as _db
+    from server.deps import log_audit
     name = (req.get("name") or "").strip()
     if not name:
         raise HTTPException(400, "缺少备份文件名")
     result = _bk.restore_backup(name)
-    if not result.get("ok"):
+    ok = bool(result.get("ok"))
+    # 整库被换掉后必须释放连接池：池里的空闲连接还握着**旧库文件的页缓存**，
+    # 不 dispose 的话下面这条 audit 与后续请求都可能读到恢复前的数据
+    # （Windows 上还会因为旧连接占着文件句柄导致后续写入失败）。
+    if ok:
+        try:
+            _db.engine.dispose()
+        except Exception:  # silent-except-ok: 释放失败的后果是读到旧数据，不应阻断恢复结果返回
+            pass
+    log_audit(admin, "backup_restored",
+              {"name": name, "ok": ok,
+               "errors": (result.get("errors") or [])[:5]}, "local")
+    if not ok:
         raise HTTPException(500, f"恢复失败: {'; '.join(result.get('errors', []))}")
     return _envelope(True, "OK", result, "恢复完成")
 
 
 # ─── 数据保留期清理（等保项，2026-12 合入）───────────────────────────────
-# 等保要求「数据到期可清理」且操作留痕。两条约束：
+# 等保要求「数据到期可清理」且操作留痕。三条约束：
 #   1. preview 只读，先让操作人看到真实行数，避免误删；
-#   2. cleanup 必须显式给天数，两项都为 0 时拒绝（防「空参数即清空」）。
+#   2. cleanup 必须显式给天数，两项都为 0 时拒绝（防「空参数即清空」）；
+#   3. **审计日志单独设下限**（2026-12-17 补）：清理会真的 DELETE audit_log 行，
+#      而《网络安全法》第二十一条要求网络日志留存**不少于六个月**。此前上下限
+#      两类数据共用 1~3650，管理员填 1 天就能把登录失败、改密、导出等审计记录
+#      删到只剩今天，UI 与文档都没有任何提示 —— 属参数越界，不是误操作能兜住的。
 _RETENTION_MIN_DAYS = 1
 _RETENTION_MAX_DAYS = 3650
+# 六个月按 30 天/月取 180 天（等保测评按自然月核对，180 已满足「不少于六个月」；
+# 留 365 天默认值不动，下限只兜「填太小」）。样本库不适用——它不是日志。
+_AUDIT_RETENTION_MIN_DAYS = 180
 
 
-def _retention_cutoff(days: int):
-    """把保留天数换算成截止时间；越界直接 400。"""
+def _retention_cutoff(days: int, *, kind: str = "samples"):
+    """把保留天数换算成截止时间；越界直接 400。
+
+    kind="audit" 时套用更严的下限（日志留存 ≥6 个月），kind="samples" 用通用下限。
+    """
     import datetime as _dt
-    if days < _RETENTION_MIN_DAYS or days > _RETENTION_MAX_DAYS:
-        raise HTTPException(
-            400, f"保留天数需在 {_RETENTION_MIN_DAYS}~{_RETENTION_MAX_DAYS} 之间")
+    floor = _AUDIT_RETENTION_MIN_DAYS if kind == "audit" else _RETENTION_MIN_DAYS
+    if days < floor or days > _RETENTION_MAX_DAYS:
+        if kind == "audit" and 0 < days < floor:
+            raise HTTPException(
+                400,
+                f"审计日志保留天数不得少于 {_AUDIT_RETENTION_MIN_DAYS} 天"
+                f"（《网络安全法》要求日志留存不少于六个月，当前填的是 {days} 天）")
+        raise HTTPException(400, f"保留天数需在 {floor}~{_RETENTION_MAX_DAYS} 之间")
     return _dt.datetime.now() - _dt.timedelta(days=days)
 
 
@@ -412,7 +452,8 @@ def retention_preview(samples_days: int = 0, audit_days: int = 365,
     import samplelib
     from server.models import AuditLog
     out: Dict[str, Any] = {"samples_days": samples_days, "audit_days": audit_days,
-                           "samples_to_delete": 0, "audit_to_delete": 0}
+                           "samples_to_delete": 0, "audit_to_delete": 0,
+                           "audit_min_days": _AUDIT_RETENTION_MIN_DAYS}
     if samples_days > 0:
         cutoff = _retention_cutoff(samples_days)
         with sqlite3.connect(samplelib.db_path()) as conn:
@@ -420,7 +461,7 @@ def retention_preview(samples_days: int = 0, audit_days: int = 365,
                 "SELECT COUNT(*) FROM samples WHERE ts < ?",
                 (cutoff.strftime("%Y-%m-%dT%H:%M:%S"),)).fetchone()[0]
     if audit_days > 0:
-        cutoff = _retention_cutoff(audit_days)
+        cutoff = _retention_cutoff(audit_days, kind="audit")
         sess = SessionLocal()
         try:
             out["audit_to_delete"] = sess.query(AuditLog).filter(
@@ -436,6 +477,9 @@ def retention_cleanup(req: Dict[str, Any], admin: str = Depends(require_admin)):
 
     body: {"samples_days": 730, "audit_days": 365}
     返回实际删除行数（清理动作本身也会写一条 audit_log 留痕）。
+
+    ⚠️ `audit_days` 有硬下限 180 天（见 `_AUDIT_RETENTION_MIN_DAYS`）：小于它会
+    被 400 拒绝，而不是"尽力而为"。`0` 仍表示「本次不清理审计日志」。
     """
     import sqlite3
     import samplelib
@@ -448,17 +492,22 @@ def retention_cleanup(req: Dict[str, Any], admin: str = Depends(require_admin)):
         raise HTTPException(400, "samples_days / audit_days 必须是整数")
     if samples_days <= 0 and audit_days <= 0:
         raise HTTPException(400, "至少指定一项保留天数（0 表示不清理该项）")
+    # ⚠️ 两个天数必须**先全部校验，再动删除**（2026-12-17 修）。
+    # 此前校验写在各自分支里：`{"samples_days": 30, "audit_days": 1}` 会先把样本删掉，
+    # 再在审计分支抛 400 —— 调用方收到"参数错误"，数据却已经没了。
+    samples_cutoff = _retention_cutoff(samples_days) if samples_days > 0 else None
+    audit_cutoff = (_retention_cutoff(audit_days, kind="audit")
+                    if audit_days > 0 else None)
     deleted_samples = deleted_audit = 0
-    if samples_days > 0:
-        cutoff = _retention_cutoff(samples_days)
-        cutoff_s = cutoff.strftime("%Y-%m-%dT%H:%M:%S")
+    if samples_cutoff is not None:
+        cutoff_s = samples_cutoff.strftime("%Y-%m-%dT%H:%M:%S")
         with sqlite3.connect(samplelib.db_path()) as conn:
             deleted_samples = conn.execute(
                 "SELECT COUNT(*) FROM samples WHERE ts < ?", (cutoff_s,)).fetchone()[0]
             conn.execute("DELETE FROM samples WHERE ts < ?", (cutoff_s,))
             conn.commit()
-    if audit_days > 0:
-        cutoff = _retention_cutoff(audit_days)
+    if audit_cutoff is not None:
+        cutoff = audit_cutoff
         sess = SessionLocal()
         try:
             deleted_audit = sess.query(AuditLog).filter(

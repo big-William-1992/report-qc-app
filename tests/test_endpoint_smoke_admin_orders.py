@@ -90,3 +90,34 @@ def test_admin_read_endpoints_do_not_5xx(admin_client):
                  "/api/v1/admin/orders"):
         r = c.get(path, headers=H)
         assert r.status_code == 200, f"{path} -> {r.status_code} {r.text[:160]}"
+
+
+def _audit_actions(client, headers, limit=100):
+    r = client.get(f"/api/v1/admin/audit-logs?page=1&page_size={limit}", headers=headers)
+    assert r.status_code == 200, r.text[:200]
+    rows = (r.json().get("data") or {}).get("items") or []
+    return [row.get("action") for row in rows]
+
+
+def test_backup_run_and_restore_leave_audit_trail(admin_client):
+    """备份/恢复必须留痕，恢复尤其——它是唯一能整库回滚审计本身的动作。
+
+    真实缺口（2026-12-17 发现）：`/backup/run` 与 `/backup/restore` 都不写
+    audit_log，而同文件的 retention cleanup 写了。`restore_backup` 用 SQLite
+    在线 API 整库写回 `qc.db`，`audit_log` 就在同一个库里 —— 从三个月前的备份
+    恢复，这三个月内的审计记录会一起消失，事后没有任何痕迹显示"有人恢复过备份"。
+    """
+    c, H = admin_client
+    assert c.post("/api/v1/admin/backup/run", headers=H).status_code == 200
+    assert "backup_run" in _audit_actions(c, H), "备份未写审计"
+
+    status = c.get("/api/v1/admin/backup/status", headers=H).json()
+    files = (status.get("data") or {}).get("backup_files") or []
+    db_names = [f.get("name", "") for f in files if str(f.get("name", "")).startswith("qc.db")]
+    assert db_names, f"备份目录里没有 qc.db 备份，用例前提不成立：{files}"
+
+    r = c.post("/api/v1/admin/backup/restore", json={"name": db_names[0]}, headers=H)
+    assert r.status_code == 200, f"恢复失败：{r.status_code} {r.text[:200]}"
+    # 关键：这条 audit 必须写在**整库回滚之后**，否则会被备份里的旧数据覆盖。
+    assert "backup_restored" in _audit_actions(c, H), (
+        "恢复未写审计（或写在恢复之前，被旧库覆盖了）——审计链可以被无痕回滚")

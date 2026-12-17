@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>星衍AI放射质控</title>
-  <link rel="stylesheet" href="css/style.css?v=20260910" />
+  <link rel="stylesheet" href="css/style.css?v=20261217" />
 </head>
 <body>
 
@@ -1119,8 +1119,9 @@
             <input id="setRetainSamples" type="number" step="30" min="0" max="3650" value="0" />
           </div>
           <div class="form-group">
-            <label>审计日志保留（天）</label>
-            <input id="setRetainAudit" type="number" step="30" min="0" max="3650" value="365" />
+            <label>审计日志保留（天，最少 180；0 = 本次不清理）</label>
+            <input id="setRetainAudit" type="number" step="30" min="180" max="3650" value="365" />
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">《网络安全法》要求网络日志留存不少于六个月。填 180~3650 之间的天数才会清理；留空或填 0 表示本次跳过审计日志。</div>
           </div>
         </div>
         <div id="setRetentionPreview" style="font-size:12px;color:var(--text-secondary);margin:6px 0;"></div>
@@ -1275,6 +1276,6 @@
 
 <!-- M3E (Material 3 Expressive) 组件库：IIFE 经典脚本，产物由 tools/build_m3e_bundle.mjs 生成 -->
 <script src="js/vendor/m3e.bundle.js?v=20261128"></script>
-<script src="js/app.bundle.js?v=20261014"></script>
+<script src="js/app.bundle.js?v=20261217"></script>
 </body>
 </html>

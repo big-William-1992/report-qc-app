@@ -2908,6 +2908,10 @@ async function restoreBackup(name) {
 }
 
 // ==================== 数据保留期清理（管理员） ====================
+// 审计日志下限与后端 _AUDIT_RETENTION_MIN_DAYS 保持一致（《网络安全法》
+// 要求日志留存不少于六个月）。前端先挡一次，避免用户填 1 天点执行才发现 400。
+const AUDIT_RETENTION_MIN_DAYS = 180;
+
 function _retentionParams() {
   const sEl = document.getElementById('setRetainSamples');
   const aEl = document.getElementById('setRetainAudit');
@@ -2919,9 +2923,20 @@ function _retentionParams() {
   };
 }
 
+/** 返回错误文案；合法返回空字符串。0 表示「本次不清理审计日志」，不算越界。 */
+function _retentionAuditGuard(p) {
+  if (p.audit_days > 0 && p.audit_days < AUDIT_RETENTION_MIN_DAYS) {
+    return `审计日志保留不得少于 ${AUDIT_RETENTION_MIN_DAYS} 天`
+      + `（《网络安全法》要求日志留存不少于六个月，当前填的是 ${p.audit_days} 天）`;
+  }
+  return '';
+}
+
 async function previewRetention() {
   const p = _retentionParams();
   const el = document.getElementById('setRetentionPreview');
+  const bad = _retentionAuditGuard(p);
+  if (bad) { if (el) el.textContent = bad; toast(bad, 'warn'); return; }
   try {
     const res = await apiFetch(`/api/v1/admin/retention/preview?samples_days=${p.samples_days}&audit_days=${p.audit_days}`);
     const d = await res.json();
@@ -2934,6 +2949,8 @@ async function previewRetention() {
 async function runRetentionCleanup() {
   const p = _retentionParams();
   if (!p.samples_days && !p.audit_days) { toast('至少填写一项保留天数', 'warn'); return; }
+  const bad = _retentionAuditGuard(p);
+  if (bad) { toast(bad, 'error'); return; }
   // 先取一次规模，确认框里给出真实数字再让管理员决定
   let preview = '';
   try {

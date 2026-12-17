@@ -61,6 +61,25 @@ def test_bundle_in_sync_with_modules():
         f"bundle 与模块不同步或校验失败：\n{r.stdout}\n{r.stderr}")
 
 
+def test_both_bundle_entrypoints_agree():
+    """`build_bundle.py` 与 `rebuild_bundle.py` 必须给出同样的判定。
+
+    2026-12-17 实例：两个脚本各有一份独立实现，对空行处理不同 → 产物逐字节
+    不同。AGENTS.md / `scripts/check_all.sh` 让人跑前者，CI 跑后者，于是
+    **照文档做反而生成 CI 拒绝的产物**，本机还全绿。现只保留
+    `rebuild_bundle.py` 一份实现，`build_bundle.py` 退化为转发壳；
+    本用例防止它再长出第二套实现。
+    """
+    results = {}
+    for name in ("rebuild_bundle.py", "build_bundle.py"):
+        r = subprocess.run(
+            [sys.executable, os.path.join(_ROOT, "tools", name), "--check"],
+            capture_output=True, text=True, cwd=_ROOT, timeout=120)
+        results[name] = r.returncode
+    assert results["rebuild_bundle.py"] == results["build_bundle.py"] == 0, (
+        f"两个打包入口判定不一致（说明 build_bundle.py 又有了自己的实现）：{results}")
+
+
 @pytest.mark.skipif(not _NODE, reason="本机无 node，跳过 JS 语法解析")
 def test_every_module_parses():
     failures = []
@@ -146,3 +165,23 @@ def test_modal_keyboard_contract():
     assert "_modalObserver" in text, "缺少模态开/关的焦点观察器"
     assert ".sc-rebind.capturing" in text, "快捷键捕获时焦点陷阱未让路"
     assert "function topModalOverlay(" in text, "topModalOverlay 未打进产物"
+
+
+def test_toast_variants_have_css():
+    """JS 里用到的 toast 变体必须在 CSS 里有对应背景色。
+
+    2026-12-17 实例：`toast(msg, 'warn')` 全仓有 17 处调用，而 style.css 只定义了
+    `.toast.success/.error/.info` —— `.toast.warn` 没有背景色，toast 基础样式是
+    `color:#fff` 且无 background → **白字白底，等于没提示**。此类"用了但没定义"
+    不会报错，只会让告警静默消失。
+    """
+    import re as _re
+
+    bundle = open(_BUNDLE, encoding="utf-8").read()
+    css = open(os.path.join(_ROOT, "web", "static", "css", "style.css"),
+               encoding="utf-8").read()
+    used = set(_re.findall(r"toast\([^)]*?,\s*['\"]([a-z]+)['\"]", bundle))
+    assert used, "没扫到任何 toast 变体，守卫可能失效"
+    missing = sorted(v for v in used if f".toast.{v}" not in css)
+    assert not missing, (
+        f"这些 toast 变体在 style.css 里没有定义（会渲染成白字无背景）：{missing}")

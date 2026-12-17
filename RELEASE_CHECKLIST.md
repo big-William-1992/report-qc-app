@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.4.1 · 更新日期：2026-12-17
+> 版本：v4.4.2 · 更新日期：2026-12-18
 > 状态：现行流程
 
 ---
@@ -28,7 +28,7 @@
 **单一事实来源**：`src/version.py`
 
 ```python
-APP_VERSION = "4.4.1"
+APP_VERSION = "4.4.2"
 ```
 
 **版本号规范**：
@@ -213,12 +213,12 @@ curl http://127.0.0.1:8000/api/v1/health
 
 ```bash
 # 1. 创建标签
-git tag -a v4.4.1 -m "Release v4.4.1"
-git push origin v4.4.1
+git tag -a v4.4.2 -m "Release v4.4.2"
+git push origin v4.4.2
 
 # 2. 创建 GitHub Release
-gh release create v4.4.1 \
-  --title "星衍放射质控软件 v4.4.1" \
+gh release create v4.4.2 \
+  --title "星衍放射质控软件 v4.4.2" \
   --notes-file CHANGELOG.md \
   --files "dist/*.exe" "dist/*.dmg" "dist/*.tar.gz"
 ```
@@ -275,8 +275,8 @@ curl http://127.0.0.1:8000/api/v1/version
 ### 7.1 Git 标签
 
 ```bash
-git tag -a v4.4.1 -m "Release v4.4.1 (2026-12-17)"
-git push origin v4.4.1
+git tag -a v4.4.2 -m "Release v4.4.2 (2026-12-18)"
+git push origin v4.4.2
 ```
 
 ### 7.2 版本生命周期
@@ -292,6 +292,18 @@ git push origin v4.4.1
 ### 7.3 发布记录
 
 ```
+v4.4.2 - 2026-12-18
+  修复：审计日志可被保留期清理删到 1 天（改为下限 180 天，依法要求留存六个月）
+        保留期清理「删了一半才报错」（天数校验移到删除之前）
+        备份/恢复不写审计（补 backup_run / backup_restored，后者在整库写回之后）
+        规则保存后本次运行不生效（8 个落盘端点里 6 个漏 _reload_engine_rules）
+        错误日志 traceback 不脱敏（抽出 src/scrub.py 与 error_reporter 共用）
+        打包脚本两套实现且产物不同（合并为 rebuild_bundle.py 一份）
+        toast(...,'warn') 17 处调用但 CSS 无 .toast.warn（白字无背景，补样式）
+        check_all.sh 引擎评测在干净克隆必然失败（无评测集时改为跳过）
+  变更：版本 4.4.1 → 4.4.2（4.4.1 已发布到 latest，改代码必须升版本）
+  测试：677 通过 / 11 跳过；每条修复均做过反向验证
+
 v4.4.1 - 2026-12-17
   修复：.env 行内注释未剥离（照抄 .env.example 即得到坏值）、/qc/llm 与 /qc/full 无限流
   变更：删除 deps.py 里死掉的 RIS 轮询副本（真实现只在 ris_runtime.py）
@@ -319,11 +331,11 @@ v4.3.7 - 2026-09-30
 
 ```bash
 # 1. 撤回 GitHub Release
-gh release delete v4.4.1 --yes
+gh release delete v4.4.2 --yes
 
 # 2. 删除标签
-git tag -d v4.4.1
-git push origin :refs/tags/v4.4.1
+git tag -d v4.4.2
+git push origin :refs/tags/v4.4.2
 
 # 3. 恢复版本号
 # src/version.py: APP_VERSION = "4.3.5"

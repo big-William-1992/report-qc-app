@@ -5,6 +5,70 @@
 
 ---
 
+## v4.4.2 (2026-12-18)
+
+> 审计与日志链路补漏、规则热更新修复。
+> **无数据库 schema 变更**，可直接覆盖升级。两处**行为变更**：
+> ① `audit_days < 180` 的保留期清理请求现在返回 400；
+> ② 规则变更、备份、恢复操作开始写审计日志。
+
+### 修复 (Fixed)
+- **审计日志可被保留期清理删到只剩 1 天** (`server/routes/route_admin.py`)：`_RETENTION_MIN_DAYS`
+  对样本与审计共用，`audit_days=1` 能通过校验并真的 `DELETE FROM audit_log` —— 登录失败、
+  改密、停用账号、导出记录全部消失，与《网络安全法》「网络日志留存不少于六个月」直接冲突；
+  UI 与 `VERSION_LIFECYCLE.md` 都没有任何提示。现 `audit_days` 单独设下限 **180 天**，
+  后端 400（错误信息写明法律依据）、前端 `min="180"` + 执行前拦截、preview 回传 `audit_min_days`。
+  `0` 仍表示「本次不清理审计日志」。
+- **保留期清理「删了一半才报错」**（同上）：天数校验原先写在各自分支里，
+  `{"samples_days": 30, "audit_days": 1}` 会**先删样本**再在审计分支抛 400 ——
+  调用方收到「参数错误」，数据却已经没了。现两个天数在动任何删除之前先全部校验。
+- **备份/恢复不写审计** (`/api/v1/admin/backup/run|restore`)：`restore_backup` 用 SQLite
+  在线 API 整库写回 `qc.db`，而 `audit_log` 就在同一个库里 —— 从旧备份恢复会把这期间的
+  审计记录一起回滚，且不留任何痕迹，等于给了一条「连审计链都能抹掉」的无痕通道。
+  现分别写 `backup_run` / `backup_restored`，后者**写在整库写回之后**（写之前会被覆盖），
+  写之前 `engine.dispose()` 释放连接池，避免读到旧库页缓存。
+- **规则保存后本次运行不生效** (`server/routes/route_qc.py`)：8 个端点会落盘规则配置，
+  其中 6 个（`config/reset`、`learn-typo`、`typos`、`typos/toggle`、`typos/delete`、
+  `typos/batch-import`）**没有** `_reload_engine_rules()`。引擎是进程级单例、不重读配置 →
+  管理员停用/删除/批量导入纠错词、恢复默认规则库，界面提示成功，**质控结果纹丝不动**，
+  要重启才生效。现全部补齐，并同时写审计（`rules_updated` / `rules_config_reset` / `typo_*`）。
+  新增 `tests/test_rules_reload.py`（AST + 行为两层守卫）。
+- **错误日志的 traceback 不脱敏** (`src/logger.py`)：擦洗逻辑原先只住在 `error_reporter`，
+  而 `log_error()` 把 `traceback.format_exception()` 整段塞进 `app.log`、`_context()`
+  还自动带上 `sys.exc_info()` 的消息——两条都不擦。异常消息含患者姓名是常态
+  （`ValueError: 患者姓名 张三 解析失败`），于是同一次崩溃「结构化报告脱敏了、隔壁
+  app.log 却是原文」。现抽出 `src/scrub.py`，`error_reporter` 与 `logger` 共用一份实现，
+  并在 `_context()` 出口统一擦（数字/布尔原样保留；备份文件名与 ISO 时间戳受保护，
+  不会被当成检查号抹掉）。
+- **`scripts/check_all.sh` 的引擎评测步骤在干净克隆上必然失败**：评测集
+  `data/qc_sft_eval.jsonl` 被 `.gitignore` 忽略、不在仓库里 → `run_eval.py` 抛
+  `FileNotFoundError`，门禁永久红。与 AGENTS.md §14.0「测试依赖不在 git 里的目录」
+  同类：红了没人管，真下降时也看不见。现无评测集时明确跳过。
+- **17 处告警提示是隐形的** (`web/static/css/style.css`)：JS 里 17 处
+  `toast(msg, 'warn')` 调用，而 CSS 只定义了 `.toast.success/.error/.info` ——
+  toast 基础样式是 `color:#fff` 且无 `background`，于是「质控正在运行，请稍候」
+  「请先输入报告内容」这类提示全是**白字白底**，等于没提示。现补 `.toast.warn`
+  规则，并加守卫断言「JS 用到的变体在 CSS 里都有定义」。
+
+### 变更 (Changed)
+- **打包脚本合并为一份实现** (`tools/`)：`build_bundle.py` 与 `rebuild_bundle.py`
+  各有一份独立实现，对空行处理不同 → 产物逐字节不同。而 AGENTS.md §1/§14 与
+  `scripts/check_all.sh` 让人跑前者，CI 与测试跑后者 —— **照文档做反而生成 CI 拒绝的产物**，
+  本机还全绿。现 `rebuild_bundle.py` 是唯一实现，`build_bundle.py` 退化为转发壳，
+  旧命令仍可用且产出即 CI 要的那份。新增用例断言两个入口判定一致。
+
+### 文档 (Docs)
+- `docs/COMPLIANCE.md` §1.2 补审计下限与「先校验后删除」约束，并写明
+  `retention_cleanup` 留痕本身也在 `audit_log` 表里、会随下次清理到期；
+  §5.2 把备份/恢复列入留痕清单；§6 增「恢复留痕」行。
+- `VERSION_LIFECYCLE.md` §6.2 补 180 天下限与留痕寿命。
+- `docs/COMPLIANCE_GAP_ANALYSIS.md` G2-4 更新：留存策略已落地，剩余缺口改为
+  「防篡改 / 集中收集 / 库外留痕」（因为整库恢复会把证据一起回滚）。
+- `AGENTS.md` §7 补三条：模块内顶层重名、前端只跑 `rebuild_bundle.py`、
+  改规则必须 `_reload_engine_rules()`。
+
+---
+
 ## v4.4.1 (2026-12-17)
 
 > 合规文档更正 + `.env` 解析修复 + 死代码清理。**无 API/数据格式变更**，
@@ -40,6 +104,8 @@
 - **`docs/RELEASE_TEMPLATE.md` 两处失真**：「完全离线运行…不上传任何网络」改为列出两条真实
   网络行为；许可「MIT License」改为 PolyForm Noncommercial 1.0.0。
 - **README / 接口文档**：去掉同口径的「不联网」绝对表述，改为指向 `COMPLIANCE.md` §4.1。
+
+---
 
 ---
 
