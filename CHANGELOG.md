@@ -5,7 +5,7 @@
 
 ---
 
-## v4.4.2 (2026-12-17)
+## v4.4.2 (2026-12-18)
 
 > 审计与日志链路补漏、规则热更新修复。
 > **无数据库 schema 变更**，可直接覆盖升级。两处**行为变更**：
@@ -44,6 +44,11 @@
   `data/qc_sft_eval.jsonl` 被 `.gitignore` 忽略、不在仓库里 → `run_eval.py` 抛
   `FileNotFoundError`，门禁永久红。与 AGENTS.md §14.0「测试依赖不在 git 里的目录」
   同类：红了没人管，真下降时也看不见。现无评测集时明确跳过。
+- **17 处告警提示是隐形的** (`web/static/css/style.css`)：JS 里 17 处
+  `toast(msg, 'warn')` 调用，而 CSS 只定义了 `.toast.success/.error/.info` ——
+  toast 基础样式是 `color:#fff` 且无 `background`，于是「质控正在运行，请稍候」
+  「请先输入报告内容」这类提示全是**白字白底**，等于没提示。现补 `.toast.warn`
+  规则，并加守卫断言「JS 用到的变体在 CSS 里都有定义」。
 
 ### 变更 (Changed)
 - **打包脚本合并为一份实现** (`tools/`)：`build_bundle.py` 与 `rebuild_bundle.py`

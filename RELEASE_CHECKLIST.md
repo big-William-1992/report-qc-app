@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.4.2 · 更新日期：2026-12-17
+> 版本：v4.4.2 · 更新日期：2026-12-18
 > 状态：现行流程
 
 ---
@@ -275,7 +275,7 @@ curl http://127.0.0.1:8000/api/v1/version
 ### 7.1 Git 标签
 
 ```bash
-git tag -a v4.4.2 -m "Release v4.4.2 (2026-12-17)"
+git tag -a v4.4.2 -m "Release v4.4.2 (2026-12-18)"
 git push origin v4.4.2
 ```
 
