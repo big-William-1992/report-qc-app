@@ -23,6 +23,11 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  # 同一条分支上的两次运行不得重叠：两者都会重建 latest-desktop release。
+  group: build-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-macos:
     runs-on: macos-latest

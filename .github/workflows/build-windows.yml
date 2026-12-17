@@ -17,6 +17,13 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  # 发布链路的两个 run 绝不能重叠：publish 会删掉并重建 latest release，
+  # 重叠时后一个 run 的 test-update 可能测到半成品，甚至互相删对方产物。
+  # 串行化而不取消（cancel-in-progress: false）——发布链路中途取消最危险。
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
