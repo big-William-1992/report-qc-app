@@ -140,11 +140,12 @@ def test_preview_is_read_only(client):
     headers = _tok(client)
     before = _sample_count()
     audit_before = _audit_count()
-    r = client.get("/api/v1/admin/retention/preview?samples_days=30&audit_days=30",
+    r = client.get("/api/v1/admin/retention/preview?samples_days=30&audit_days=365",
                    headers=headers)
     d = r.json()
     assert d["ok"] is True
     assert d["data"]["samples_to_delete"] >= 1
+    assert d["data"]["audit_min_days"] == 180, "预览必须回传审计下限，供前端提示"
     assert _sample_count() == before, "预览不得删除样本"
     assert _audit_count() == audit_before, "预览不得删除审计日志"
 
@@ -187,6 +188,46 @@ def test_cleanup_rejects_out_of_range(client):
     assert r.status_code == 400
 
 
+def test_cleanup_rejects_audit_retention_below_six_months(client):
+    """审计日志保留不足 180 天必须 400——《网络安全法》要求留存不少于六个月。
+
+    真实缺口（2026-12-17 发现）：`_RETENTION_MIN_DAYS = 1` 对样本与审计共用，
+    管理员填 1 天就能把 `login_failed` / `password_reset` / `user_deleted`
+    全删掉，UI 与文档都没有任何提示。
+    """
+    r = client.post("/api/v1/admin/retention/cleanup",
+                    json={"samples_days": 0, "audit_days": 1},
+                    headers=_tok(client))
+    assert r.status_code == 400, r.text
+    assert "180" in r.text or "六个月" in r.text, f"拒绝理由要讲清楚：{r.text}"
+
+    # 0 表示「本次不清理审计日志」，不能被下限误伤
+    r0 = client.post("/api/v1/admin/retention/cleanup",
+                     json={"samples_days": 0, "audit_days": 0},
+                     headers=_tok(client))
+    assert r0.status_code == 400, "两项都为 0 仍应拒绝（另一条约束）"
+
+
+def test_cleanup_validates_before_deleting_anything(client):
+    """参数非法时不得留下「删了一半」的状态。
+
+    真实缺口（2026-12-17 发现）：校验写在各自分支里，`{"samples_days": 30,
+    "audit_days": 1}` 会**先删样本**再在审计分支抛 400 —— 调用方收到「参数错误」，
+    数据却已经没了。
+    """
+    samplelib.init_db(_DB)
+    with sqlite3.connect(_DB) as conn:
+        conn.execute("DELETE FROM samples")
+        conn.commit()
+    _seed_sample("2020-01-01T08:00:00")
+    before = _sample_count()
+    r = client.post("/api/v1/admin/retention/cleanup",
+                    json={"samples_days": 30, "audit_days": 1},   # 审计越界
+                    headers=_tok(client))
+    assert r.status_code == 400
+    assert _sample_count() == before, "参数校验必须先于任何删除动作"
+
+
 def test_cleanup_requires_admin(client):
     r = client.post("/api/v1/admin/retention/cleanup",
                     json={"samples_days": 30, "audit_days": 365},
@@ -214,6 +255,12 @@ def test_bundle_retention_wiring():
     assert "runRetentionCleanup" in text
     assert "/api/v1/admin/retention/preview" in text
     assert "/api/v1/admin/retention/cleanup" in text
+    # 前端必须先挡一次 —— 否则用户填 1 天点执行，样本已删、审计才 400
+    assert "AUDIT_RETENTION_MIN_DAYS" in text, "前端缺审计日志下限常量"
+    assert "_retentionAuditGuard" in text, "前端缺审计下限校验"
+    html = open(os.path.join(_ROOT, "web", "static", "index.html"), encoding="utf-8").read()
+    assert 'id="setRetainAudit"' in html
+    assert 'min="180"' in html, "审计日志输入框的下限必须是 180（与后端一致）"
 
 
 # ---------------------------- 健康检查 DB 探测 ----------------------------

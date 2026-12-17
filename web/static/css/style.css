@@ -1002,6 +1002,9 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 .toast.success { background: var(--success); }
 .toast.error { background: var(--danger); }
 .toast.info { background: var(--primary); }
+/* 2026-12-17 补：JS 里已有 17 处 `toast(..., 'warn')`，但此前没有这条规则 →
+   那些提示是白字、无背景，等于没显示。补上让告警可见。 */
+.toast.warn { background: var(--warning); }
 @keyframes slideIn {
   from { transform: translateX(100%); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }

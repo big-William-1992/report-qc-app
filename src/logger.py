@@ -21,6 +21,15 @@ import time
 import traceback
 from typing import Any, Optional
 
+# 与 error_reporter 共用同一份去标识实现（2026-12-17 抽出 src/scrub.py）。
+# 日志落盘前必须擦洗：异常消息里带患者姓名是常态。
+# 观测层自身绝不能因为 import 失败搞挂业务，所以退回不间断的原样输出。
+try:
+    from scrub import scrub_text as _scrub_text
+except Exception:  # silent-except-ok: 擦洗模块缺失时降级为不擦，不能阻断日志本身
+    def _scrub_text(value, max_len: int = 500) -> str:
+        return str(value)[:max_len]
+
 # 与 log_utils 共用同一个 logger 名。两个模块各自给同一个 app.log 挂
 # RotatingFileHandler 时，两个轮转器会并发改写 app.log.1..5，互相覆盖丢日志。
 # 谁先初始化谁装 handler，另一个直接复用。
@@ -95,6 +104,8 @@ def _context(where: str, **extra: Any) -> dict:
     if "exc" not in extra:
         _e = sys.exc_info()[1]
         if _e is not None:
+            # 2026-12-17：异常消息含患者标识是常态（`ValueError: 患者姓名 张三 解析失败`）。
+            # 擦洗统一在 _context() 出口做（见 _scrub_context），此处不重复处理。
             ctx["exc"] = f"{type(_e).__name__}: {_e}"
             try:
                 # 向上找到**真正的调用方**（跳过 logger/log_utils 自身的转发帧），
@@ -109,7 +120,25 @@ def _context(where: str, **extra: Any) -> dict:
             except Exception:
                 pass
     ctx.update(extra)
-    return ctx
+    return _scrub_context(ctx)
+
+
+def _scrub_context(ctx: dict) -> dict:
+    """落盘前把所有字符串值过一遍去标识（2026-12-17）。
+
+    此前只有 `error_reporter` 擦洗，而 `logger` 是另一套实现 —— 于是同一次
+    崩溃，结构化错误报告里是脱敏的，`app.log` 里的 `msg` / `reason` / 自动捕获
+    的 `exc` 却是原文。这里统一在**出口**擦，调用方无需逐处记得。
+
+    数字/布尔原样保留（版本号、计数、行号要可读）；超长值截断到 500。
+    """
+    out = {}
+    for k, v in ctx.items():
+        if v is None or isinstance(v, (int, float, bool)):
+            out[k] = v
+        else:
+            out[k] = _scrub_text(v, 500)
+    return out
 
 
 # ─── 公开 API ──────────────────────────────────────────────
@@ -143,10 +172,11 @@ def log_error(where: str, msg: str = "", exc: Optional[Exception] = None, **extr
     try:
         lg = _ensure_logger()
         ctx = _context(where, msg=msg, **extra)
-        tb = ""
         if exc is not None:
             tb = traceback.format_exception(type(exc), exc, exc.__traceback__)
-            ctx["traceback"] = "".join(tb)[:2000]
+            # 2026-12-17：traceback 里含异常消息原文，同样要去标识。
+            # 只损失 PHI 片段，不影响定位（file:line / 函数名 / 异常类型都保留）。
+            ctx["traceback"] = _scrub_text("".join(tb), 2000)
         lg.error("error:%s | %s", where, json.dumps(ctx, ensure_ascii=False, default=str))
     except Exception:
         pass

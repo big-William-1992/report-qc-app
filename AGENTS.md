@@ -14,9 +14,14 @@
 - 所有前端 JS 保持 **经典脚本**（无 `import`/`export`），合并为单个 `app.bundle.js`
 - 模块源文件（`modules/*.js`）是**源**，bundle 是**产物**；改完模块必须重新打包：
   ```bash
-  python3 tools/build_bundle.py          # 生成 app.bundle.js
-  python3 tools/build_bundle.py --check  # 自检（tests/test_frontend_bundle.py 会跑）
+  python3 tools/rebuild_bundle.py          # 生成 app.bundle.js
+  python3 tools/rebuild_bundle.py --check  # 自检（tests/test_frontend_bundle.py 会跑）
   ```
+  > 2026-12-17：这里原先写的是 `build_bundle.py`。该脚本与 `rebuild_bundle.py`
+  > 是两份**独立实现**，对空行处理不同 → 产物逐字节不同，而 CI 只认后者。
+  > 也就是说照本节旧命令操作，生成的正是 **CI 会拒绝**的产物，本机还全绿。
+  > 现已合并：`build_bundle.py` 退化为转发壳（旧命令仍可用），
+  > 但**新写的文档与脚本请直接用 `rebuild_bundle.py`**。
 - ⚠️ **2026-09-30 事故**：v4.3.6 重新生成 bundle 时忘了剥掉顶层 `import/export`，
   浏览器直接 `SyntaxError: Unexpected token 'export'` → **整个 SPA 的 JS 一行都不执行**
   （登录闸门、按钮、渲染全废），而 HTTP 仍 200、pytest 全绿，无人察觉。
@@ -82,6 +87,21 @@
   别在 `main.py` 里改它的副本——`from x import VAR` 拿的是**导入那一刻的值**，
   改了不生效（测试 monkeypatch 因此静默失效过，详见 `route_update._exit_delay`）。
 - 别在同一路径上重复注册端点（FastAPI 只认第一个，第二份是静默死代码）。
+- **同一模块内不要有重名的顶层函数/类**（2026-12-17 实例：`server/security.py` 里
+  `require_license_active` 定义了两次，Python 后者覆盖前者 → 前一份从不执行，
+  谁改前一份都是白改）。这类"文件内双实现"此前所有守卫都看不见，
+  现在 `tests/test_single_implementation.py::test_no_duplicate_top_level_definitions`
+  全仓 AST 扫描兜着。
+- **前端只跑 `tools/rebuild_bundle.py`**（2026-12-17 起）：它曾是两份独立实现
+  （`build_bundle.py` 对空行处理不同 → 产物逐字节不同），而 CI 与测试只认
+  `rebuild_bundle.py`——照旧文档跑 `build_bundle.py` 生成的正是 **CI 会拒绝的产物**，
+  本机 `check_all.sh` 还绿。现 `build_bundle.py` 只是转发壳，旧命令仍可用，
+  但新文档/脚本请直接写 `rebuild_bundle.py`。
+- **改了规则配置必须 `_reload_engine_rules()`**（2026-12-17 实例）：引擎是进程级单例、
+  不重读配置。`route_qc.py` 里 8 个端点会落盘规则，其中 **6 个**原先漏了刷新
+  （`config/reset`、`learn-typo`、`typos` 增/启停/删/批量导入）→
+  停用、删除、批量导入纠错词、恢复默认规则库，**界面提示成功但质控结果纹丝不动**，
+  要重启才生效。`tests/test_rules_reload.py` 用 AST + 行为两层守着。
 - 这些约定由 `tests/test_single_implementation.py` 守着——它失败说明又长出来了。
 
 ## 8. 数据层：一个库、一个 schema 真相源
@@ -219,7 +239,7 @@ PR 触发，之前 PR 上根本跑不到打包与装机测试）。`publish` / `
   （后者已自动带异常类型/消息/调用位置）。确实无害时写 `# silent-except-ok: <原因>`；
   `scripts/audit_silent_except.py` 会拦住"净新增静默吞异常"。
 - 覆盖率基线 60.1%，只允许上升（`scripts/coverage_gate.py`）。
-- 前端改动：改动 `modules/*.js` 后必须 `python3 tools/build_bundle.py`，否则
+- 前端改动：改动 `modules/*.js` 后必须 `python3 tools/rebuild_bundle.py`，否则
   `tests/test_frontend_bundle.py` 与 CI 的 e2e 都会红。
 
 ## 15. 许可：非商业免费 + 商业需授权（不要动）

@@ -43,8 +43,9 @@ elif "${RUFF_CMD[@]}" check . ; then ok "ruff 通过"
 else bad "ruff 发现致命问题"; fi
 
 # 3) 前端 bundle：必须是合法经典脚本且与 modules/ 同步
-if "$PY" tools/build_bundle.py --check; then ok "app.bundle.js 同步且合法"; else
-  bad "app.bundle.js 与 modules/ 不同步或含 import/export（运行 python3 tools/build_bundle.py）"
+# 用 rebuild_bundle.py（唯一实现，CI 也用它）；build_bundle.py 只是转发壳。
+if "$PY" tools/rebuild_bundle.py --check; then ok "app.bundle.js 同步且合法"; else
+  bad "app.bundle.js 与 modules/ 不同步或含 import/export（运行 python3 tools/rebuild_bundle.py）"
 fi
 
 # 4) 浏览器级解析判定（最接近真实加载；无 node 时跳过）
@@ -56,8 +57,14 @@ else
 fi
 
 # 5) 引擎回归基线（防止规则改动悄悄改变检出结果）
+# ⚠️ 评测集 `data/qc_sft_eval.jsonl` **不进 git**（`.gitignore` 忽略整个 data/），
+# 所以任何干净 checkout 上这条都会 FileNotFoundError → 门禁**永久红**。
+# 这与 AGENTS.md §14.0「测试依赖不在 git 里的目录」是同一类坑：
+# 红了没人管，真下降时也就没人看得见。没有评测集时明确跳过，而不是报失败。
 if [ -f tools/run_eval.py ]; then
-  if OUT=$("$PY" tools/run_eval.py 2>/dev/null | tail -3) && ! echo "$OUT" | grep -q "↓"; then
+  if [ ! -f data/qc_sft_eval.jsonl ]; then
+    printf '   ⚠ 无评测集 data/qc_sft_eval.jsonl（不进 git），跳过引擎基线\n'
+  elif OUT=$("$PY" tools/run_eval.py 2>/dev/null | tail -3) && ! echo "$OUT" | grep -q "↓"; then
     ok "引擎评测基线未下降"
   else
     bad "引擎评测基线下降或有异常：$(echo "$OUT" | tail -2 | tr '\n' ' ')"

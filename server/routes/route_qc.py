@@ -159,6 +159,7 @@ def qc_rules_put(cfg: Dict[str, Any], emp: str = Depends(require_admin)):
     # （此前部分 PUT 会静默丢弃 enable_r19/r19_sensitivity/disabled_typos）。
     # 注意：typos 必须**增量合并**（dict.update）而非整体替换——客户端通常只传
     # 1~2 条增改，整体替换会把规则库其余几百条用户词条清空。
+    from server.deps import log_audit
     cur = engine.load_rules_config()
     for k in ("conflicts", "ignores", "template"):
         if k in cfg:
@@ -169,6 +170,12 @@ def qc_rules_put(cfg: Dict[str, Any], emp: str = Depends(require_admin)):
         cur["typos"] = merged
     engine.save_rules_config(cur)
     _reload_engine_rules()
+    # 2026-12-17 补：规则库是质控结果的真值来源，改它等于改全院判定口径，
+    # 而 DATA_SECURITY.md 一直写着「规则变更进审计」——实际一行都没记。
+    log_audit(emp, "rules_updated",
+              {"keys": sorted(k for k in ("conflicts", "ignores", "template", "typos")
+                              if k in cfg),
+               "typos_merged": len(cfg.get("typos") or {})}, "local")
     return _envelope(True, "OK", {k: cur.get(k) for k in ("typos", "conflicts", "ignores", "template")},
                     "规则已更新，下次请求自动生效")
 
@@ -211,12 +218,14 @@ def qc_rules_config_get(emp: str = Depends(require_emp_local)):
 def qc_rules_config_put(cfg: Dict[str, Any], emp: str = Depends(require_admin)):
     """合并保存规则配置（读→合并→写回；2026-08-18 M3 修复：保留未提交的
     enable_r19/r19_sensitivity/disabled_typos 等键，避免半量覆盖丢数据）。"""
+    from server.deps import log_audit
     try:
         cur = engine.load_rules_config()
         for k, v in cfg.items():
             cur[k] = v
         engine.save_rules_config(cur)
         _reload_engine_rules()
+        log_audit(emp, "rules_config_updated", {"keys": sorted(cfg)}, "local")
         return _envelope(True, "OK", engine.load_rules_config(), "规则配置已保存")
     except Exception as exc:
         raise HTTPException(500, type(exc).__name__)
@@ -225,9 +234,15 @@ def qc_rules_config_put(cfg: Dict[str, Any], emp: str = Depends(require_admin)):
 @router.post("/api/v1/qc/rules/config/reset")
 def qc_rules_config_reset(emp: str = Depends(require_admin)):
     """恢复出厂默认规则库（覆盖用户自定义）。"""
+    from server.deps import log_audit
     try:
         cfg = engine.default_rules_config()
         engine.save_rules_config(cfg)
+        # 2026-12-17：这里原本连 _reload_engine_rules() 都没有 —— 点「恢复默认」
+        # 提示成功，实际要重启才生效。
+        _reload_engine_rules()
+        # 恢复默认是**破坏性**动作（冲掉全院自定义词条），必须留痕
+        log_audit(emp, "rules_config_reset", {}, "local")
         return _envelope(True, "OK", engine.load_rules_config(), "已恢复默认规则库")
     except Exception as exc:
         raise HTTPException(500, type(exc).__name__)
@@ -237,10 +252,17 @@ def qc_rules_config_reset(emp: str = Depends(require_admin)):
 
 @router.post("/api/v1/qc/rules/learn-typo")
 def qc_rules_learn_typo(req: LearnTypoReq, emp: str = Depends(require_admin)):
-    """P0 修正反馈闭环：用户确认的「错词→正确词」写入规则库，下次自动识别。"""
+    """P0 修正反馈闭环：用户确认的「错词→正确词」写入规则库，下次自动识别。
+
+    2026-12-17：`learn_typo` 只落盘，引擎是进程级单例、不重读配置 —— 此前没有
+    刷新，docstring 承诺的「下次自动识别」要等到重启软件才成立。
+    """
+    from server.deps import log_audit
     ok = engine.learn_typo(req.wrong, req.correct)
     if not ok:
         raise HTTPException(400, "无效的错字对（为空或已存在反向冲突）")
+    _reload_engine_rules()
+    log_audit(emp, "typo_learned", {"wrong": req.wrong, "correct": req.correct}, "local")
     return _envelope(True, "OK", None, f"已学习错字对：{req.wrong}→{req.correct}")
 
 
@@ -252,6 +274,7 @@ def qc_rules_learn_typo(req: LearnTypoReq, emp: str = Depends(require_admin)):
 @router.post("/api/v1/qc/rules/typos")
 def qc_rules_typo_add(req: TypoItemReq, emp: str = Depends(require_admin)):
     """新增单条错字对（若已存在则更新正确词并自动启用）。"""
+    from server.deps import log_audit
     ok = engine.learn_typo(req.wrong, req.correct)
     if not ok:
         raise HTTPException(400, "无效的错字对（为空、过长或含非中文）")
@@ -261,12 +284,16 @@ def qc_rules_typo_add(req: TypoItemReq, emp: str = Depends(require_admin)):
     if req.wrong.strip() in disabled:
         cfg["disabled_typos"] = [d for d in disabled if d != req.wrong.strip()]
         engine.save_rules_config(cfg)
+    # 2026-12-17：learn_typo 已经落盘，必须刷新单例，否则「提示新增成功、质控不认」。
+    _reload_engine_rules()
+    log_audit(emp, "typo_added", {"wrong": req.wrong, "correct": req.correct}, "local")
     return _envelope(True, "OK", None, f"已新增错字对：{req.wrong}→{req.correct}")
 
 
 @router.post("/api/v1/qc/rules/typos/toggle")
 def qc_rules_typo_toggle(req: TypoItemReq, emp: str = Depends(require_admin)):
     """启用/停用单条错字：enabled=false 时把错词加入 disabled_typos，true 时移出。"""
+    from server.deps import log_audit
     wrong = (req.wrong or "").strip()
     if not wrong:
         raise HTTPException(400, "缺少错词")
@@ -281,12 +308,15 @@ def qc_rules_typo_toggle(req: TypoItemReq, emp: str = Depends(require_admin)):
         msg = "已停用"
     cfg["disabled_typos"] = sorted(disabled)
     engine.save_rules_config(cfg)
+    _reload_engine_rules()
+    log_audit(emp, "typo_toggled", {"wrong": wrong, "enabled": enabled}, "local")
     return _envelope(True, "OK", {"wrong": wrong, "enabled": enabled}, f"{msg}错字词条「{wrong}」")
 
 
 @router.post("/api/v1/qc/rules/typos/delete")
 def qc_rules_typo_delete(req: TypoItemReq, emp: str = Depends(require_admin)):
     """删除单条错字（同时从停用列表移除）。"""
+    from server.deps import log_audit
     wrong = (req.wrong or "").strip()
     if not wrong:
         raise HTTPException(400, "缺少错词")
@@ -298,12 +328,15 @@ def qc_rules_typo_delete(req: TypoItemReq, emp: str = Depends(require_admin)):
     cfg["typos"] = typos
     cfg["disabled_typos"] = [d for d in (cfg.get("disabled_typos") or []) if d != wrong]
     engine.save_rules_config(cfg)
+    _reload_engine_rules()
+    log_audit(emp, "typo_deleted", {"wrong": wrong}, "local")
     return _envelope(True, "OK", None, f"已删除错字词条「{wrong}」")
 
 
 @router.post("/api/v1/qc/rules/typos/batch-import")
 def qc_rules_typo_batch_import(req: TypoBatchImportReq, emp: str = Depends(require_admin)):
     """批量导入错字对：自动跳过无效/反向冲突项，返回成功与失败数。"""
+    from server.deps import log_audit
     cfg = engine.load_rules_config()
     typos = cfg.get("typos") or {}
     disabled = set(cfg.get("disabled_typos") or [])
@@ -331,6 +364,8 @@ def qc_rules_typo_batch_import(req: TypoBatchImportReq, emp: str = Depends(requi
     cfg["typos"] = typos
     cfg["disabled_typos"] = sorted(disabled)
     engine.save_rules_config(cfg)
+    _reload_engine_rules()
+    log_audit(emp, "typos_batch_imported", {"ok": ok_n, "skipped": bad_n}, "local")
     return _envelope(True, "OK", {"ok": ok_n, "bad": bad_n, "bad_items": bad_items[:20]},
                      f"批量导入完成：成功 {ok_n} 条，跳过 {bad_n} 条")
 

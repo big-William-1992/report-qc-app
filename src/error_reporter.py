@@ -26,10 +26,15 @@ import datetime
 import json
 import os
 import platform
-import re
 import sys
 import traceback
 from typing import Optional
+
+# 擦洗逻辑 2026-12-17 抽到 `scrub.py`，与 `logger.log_error` 共用同一份实现
+# （此前只有本模块擦洗，logger 的 traceback 原样落盘）。这里保留 `_scrub_text`
+# 私有名做别名，避免外部/历史代码 `from error_reporter import _scrub_text` 失效；
+# 其余常量不再在本模块重复导出——要改擦洗规则请改 src/scrub.py 一处。
+from scrub import scrub_text as _scrub_text
 
 try:
     from version import APP_VERSION
@@ -43,48 +48,8 @@ _REPORT_ENABLED = os.environ.get("QC_ERROR_REPORT_ENABLED", "true").lower() not 
 # get_stats() 如实标注状态 —— 设置了它**也不会**发出任何数据。
 _REMOTE_URL = (os.environ.get("QC_ERROR_REPORT_URL", "") or "").strip()
 
-# 需要整体抹掉的模式。注意：这是「减少误存」而不是强匿名化 —— 错误上报只应
-# 记录异常本身，调用方不要往 context 里塞报告正文。
-_SCRUB_PATTERNS = [
-    re.compile(r"(姓名|患者姓名|病人姓名)\s*[:：]\s*\S+"),
-    re.compile(r"(男|女)[性]?\s*[,，]?\s*\d{0,3}\s*岁"),
-    re.compile(r"\b\d{1,3}\s*岁"),
-    re.compile(r"(patient_id|name|exam_no|accession)\s*[=:]\s*\S+", re.I),
-    re.compile(r"(检查号|住院号|门诊号|病案号)\s*[:：]?\s*\S+"),
-    re.compile(r"(影像所见|检查所见|诊断意见|诊断印象)\s*[:：].*", re.S),
-]
-
 # 上下文键走白名单（见下方 _ALLOWED_KEYS），不再维护黑名单：
 # 黑名单漏一个键就漏一次 PHI，白名单默认拒绝。
-
-
-def _scrub(text, max_len: int = 500) -> str:
-    """抹掉患者标识/年龄/检查号/报告段落，并按长度截断。"""
-    if text is None:
-        return ""
-    out = str(text)
-    for pat in _SCRUB_PATTERNS:
-        out = pat.sub("[已脱敏]", out)
-    return out[:max_len]
-
-
-def _scrub_text(value, max_len: int = 500) -> str:
-    """粗粒度去标识：正则抹除 + 标签截断 + 抹掉长数字串。
-
-    ⚠️ 这是「降低风险」而非「保证无 PHI」：一段完整报告正文无法靠正则识别。
-    调用方有责任不要把报告正文塞进 context。
-    """
-    if not isinstance(value, str):
-        value = str(value)
-    # 先跑结构化正则（_SCRUB_PATTERNS 认得出的模式比标签匹配更精确）
-    out = _scrub(value, max_len * 4)
-    for label in _PHI_LABELS:
-        idx = out.find(label)
-        if idx >= 0:
-            out = out[:idx] + f"{label}=<已抹除>"
-            break
-    out = _LONG_DIGITS_RE.sub("<数字已抹除>", out)
-    return out[:max_len]
 
 
 def _safe_context(context: dict, max_len: int = 200) -> dict:
@@ -112,12 +77,6 @@ _ALLOWED_KEYS = frozenset({
     # 用户主动提交的反馈正文（可能被粘贴报告内容，见 _scrub_text 与调用点注释）
     "feedback_text",
 })
-# 去标识标签：命中后把该标签之后的内容整体抹除
-_PHI_LABELS = (
-    "姓名", "患者", "病人", "病案号", "住院号", "门诊号", "身份证", "电话", "手机",
-    "patient", "name=", "patient_id=", "mrn", "id_card",
-)
-_LONG_DIGITS_RE = re.compile(r"\d{6,}")
 
 
 def _local_dir() -> str:
