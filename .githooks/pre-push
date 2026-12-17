@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# pre-push：推送前跑本仓库最容易回归的三道轻量检查。
+# 安装：scripts/install_hooks.sh（设置 core.hooksPath=.githooks）
+# 设计：缺依赖时跳过而不是阻断（新克隆/无 ruff 环境仍能推送）；
+#       失败时阻断，可用 `git push --no-verify` 显式跳过。
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+fail=0
+
+if python3 -m ruff --version >/dev/null 2>&1; then
+  echo "[pre-push] ruff ..."
+  python3 -m ruff check server src tools mcp_server || fail=1
+else
+  echo "[pre-push] 跳过 ruff（未安装：python3 -m pip install ruff）"
+fi
+
+echo "[pre-push] 静默吞异常基线 ..."
+python3 scripts/audit_silent_except.py || fail=1
+
+echo "[pre-push] 前端 bundle 同步 ..."
+python3 tools/rebuild_bundle.py --check || fail=1
+
+if [ "$fail" -ne 0 ]; then
+  echo "[pre-push] 检查未通过，推送已阻止（确认无误可用 git push --no-verify）" >&2
+  exit 1
+fi
+echo "[pre-push] 全部通过"

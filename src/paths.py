@@ -155,8 +155,12 @@ def user_lexicon_path() -> str:
 
 
 def feedback_data_dir() -> str:
-    """反馈闭环数据目录：源码用项目 data/feedback，frozen 用用户数据目录。"""
-    if getattr(sys, "frozen", False):
+    """反馈闭环数据目录：源码用项目 data/feedback，frozen 用用户数据目录。
+
+    QC_APPDATA 覆盖时也走用户数据目录（与 user_data_dir 同口径）：测试/E2E
+    靠它隔离，反馈数据不能被漏在仓库里，否则用例之间互相污染、干净克隆下结果不一致。
+    """
+    if getattr(sys, "frozen", False) or os.environ.get("QC_APPDATA", "").strip():
         d = os.path.join(user_data_dir(), "feedback")
         os.makedirs(d, exist_ok=True)
         return d

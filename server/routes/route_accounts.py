@@ -20,6 +20,7 @@ route_accounts.py — 账号 / 登录 / 科室（2026-09-30 路由拆分 S6a）
 依赖全部来自共享层：`server.security`（令牌/鉴权）、`server.deps`（登录限流/审计）、
 `src/accounts.py`（数据层）。**不要在本文件另建令牌或限流实现**。
 """
+import os
 from typing import Any, Dict, Optional
 
 from fastapi import (APIRouter, Depends, Header, HTTPException, Request,
@@ -39,7 +40,25 @@ import accounts
 router = APIRouter(tags=["accounts"])
 
 
-def _set_auth_cookie(response: Response, token: str) -> None:
+def _cookie_secure(request: Optional[Request]) -> bool:
+    """HTTPS 部署（直连或反代）下 Cookie 必须带 Secure；本机 http 不能带，否则不回传。
+
+    显式覆盖：QC_COOKIE_SECURE=1/0。X-Forwarded-Proto 只可能让标志更严格
+    （伪造它只会导致自己的 Cookie 不被发送），不构成提权。
+    """
+    override = os.environ.get("QC_COOKIE_SECURE", "").strip().lower()
+    if override in ("1", "true", "yes"):
+        return True
+    if override in ("0", "false", "no"):
+        return False
+    if request is None:
+        return False
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    return proto == "https"
+
+
+def _set_auth_cookie(response: Response, token: str,
+                     request: Optional[Request] = None) -> None:
     """把会话令牌写进 httpOnly Cookie（JS 读不到，XSS 无法窃取）。"""
     response.set_cookie(
         COOKIE_NAME, token,
@@ -47,7 +66,7 @@ def _set_auth_cookie(response: Response, token: str) -> None:
         httponly=True,
         samesite="strict",
         path="/",
-        secure=False,
+        secure=_cookie_secure(request),
     )
 
 @router.post("/api/v1/accounts")
@@ -78,7 +97,7 @@ def account_create(req: AccountCreate, request: Request, response: Response,
     # 首账号自动 admin 已在 create_account 的 INSERT 事务内原子判定（BEGIN IMMEDIATE），
     # 无需在此二次 count+set_role（旧实现有并发竞态，两个并发首账号可都成 admin）
     token = make_token(req.emp_id)   # 首个账号创建即登录，免去二次登录
-    _set_auth_cookie(response, token)
+    _set_auth_cookie(response, token, request)
     return _envelope(True, "OK",
                      {"token": token, "emp_id": req.emp_id, "name": req.name,
                       "role": accounts.get_role(req.emp_id)}, msg)
@@ -154,7 +173,7 @@ def account_login(req: LoginReq, request: Request, response: Response):
         return _envelope(False, "ERR", {}, "工号或密码错误")
     _clear_login_failures(emp_id)
     token = make_token(emp_id)
-    _set_auth_cookie(response, token)
+    _set_auth_cookie(response, token, request)
     log_audit(emp_id, "session_unlocked" if req.unlock else "login_success", {}, _client_ip)
     return _envelope(True, "OK",
                       {"token": token, "emp_id": emp_id,

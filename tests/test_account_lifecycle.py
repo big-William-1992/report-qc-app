@@ -111,6 +111,20 @@ def test_qc_check_collects_pending_feedback(client, tmp_path, monkeypatch):
         f"沉淀的应是 R19 告警，实际：{[p.get('rule_id') for p in pending]}"
 
 
+# ---------- Cookie 安全标志 ----------
+def test_login_cookie_secure_follows_scheme(client):
+    """Cookie 的 Secure 标志跟随实际协议：http 不带（否则浏览器不回传），
+    HTTPS/反代带。2026-12-17 前写死 secure=False。"""
+    def _set_cookie(headers=None):
+        r = client.post("/api/v1/accounts/login",
+                        json={"emp_id": "admin", "password": "Passw0rd1"},
+                        headers=headers or {})
+        return r.headers.get("set-cookie", "")
+
+    assert "Secure" not in _set_cookie()
+    assert "Secure" in _set_cookie({"X-Forwarded-Proto": "https"})
+
+
 # ---------- 密码策略 ----------
 def test_password_min_length_is_eight(client):
     ah = _auth(client, "admin", "Passw0rd1")

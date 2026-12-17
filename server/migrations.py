@@ -129,6 +129,27 @@ def _db_file(eng) -> str:
     return os.path.abspath(path)
 
 
+def _copy_db(eng, src: str, dest: str) -> None:
+    """一致性快照：SQLite 走在线备份 API，其它后端退回文件复制。
+
+    直接 shutil.copy2 运行中的 WAL 库可能丢掉还在 -wal 里的已提交数据 ——
+    快照是医院就地升级唯一的现场，必须是一致快照。
+    """
+    if eng.url.get_backend_name() == "sqlite":
+        import sqlite3
+        src_conn = sqlite3.connect(src, timeout=30)
+        try:
+            dest_conn = sqlite3.connect(dest, timeout=30)
+            try:
+                src_conn.backup(dest_conn)
+            finally:
+                dest_conn.close()
+        finally:
+            src_conn.close()
+        return
+    shutil.copy2(src, dest)
+
+
 def snapshot_before_migrate(eng, version: str, keep: int = 3) -> str:
     """迁移前快照：把数据库文件复制一份 `<db>.premigrate-<version>-<ts>.bak`。
 
@@ -140,13 +161,19 @@ def snapshot_before_migrate(eng, version: str, keep: int = 3) -> str:
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = f"{src}.premigrate-{version}-{ts}.bak"
     try:
-        shutil.copy2(src, dest)
+        _copy_db(eng, src, dest)
+        try:
+            os.chmod(dest, 0o600)   # 快照含患者数据，与库文件同权限
+        except Exception:          # silent-except-ok: 权限收紧失败不阻断迁移
+            pass
     except Exception as e:
         _log_error("迁移前快照失败：%s: %s", dest, e)
         return ""
-    # 保留最近 keep 份，避免磁盘被快照占满
+    # 保留最近 keep 份，避免磁盘被快照占满。按 mtime 排序：文件名是
+    # 版本号-时间戳，字典序等于按版本号排，会删掉更新的低版本快照。
     try:
-        olds = sorted(glob.glob(src + ".premigrate-*.bak"))
+        olds = glob.glob(src + ".premigrate-*.bak")
+        olds.sort(key=os.path.getmtime)
         for old in olds[:-keep]:
             os.remove(old)
     except Exception:

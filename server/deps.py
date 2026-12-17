@@ -6,8 +6,6 @@ import json
 import threading
 from typing import Dict, Any
 
-import engine
-
 # LLM 引擎模式（环境变量控制）
 QC_ENGINE = os.environ.get("QC_ENGINE", "rule")  # rule | api | local
 
@@ -54,30 +52,23 @@ def _worst_sev(findings: list) -> str:
             worst = sv
     return _SEV_MAP.get(worst, "info")
 def _run_qc(report: str, meta: dict, auto_fix: bool) -> dict:
+    """质控计算（兼容入口）：唯一实现见 server/qc_runtime._run_qc_with_engine。
+
+    2026-12-17 去重：本文件此前与 qc_runtime.py 各有一份 _run_qc。规则模式下这里
+    每次新建 RuleEngine、不共享单例 → /qc/rules 热更新对 PACS 推送通道不生效。
+    现在规则模式直接复用 qc_runtime 的单例；只有 QC_ENGINE 指定 LLM 时才自建
+    LLM 引擎（该行为保留，是否让 UI 也遵循 QC_ENGINE 仍待产品决策）。
+    """
+    from server.qc_runtime import _run_qc as _run_qc_rules, _run_qc_with_engine
     if QC_ENGINE == "rule":
-        eng = engine.RuleEngine()
-    else:
-        # LLM 模式（api=云端通义千问 / local=本地 ollama）
-        try:
-            import llm_engine
-            eng = llm_engine.LLMEngine()
-        except Exception:
-            # LLM 引擎加载失败，降级到规则引擎
-            eng = engine.RuleEngine()
-    # 与 qc_runtime._run_qc 同一入口（含 R19 反馈沉淀）。别写回 eng.run()。
-    findings = engine.run_engine(eng, report, meta)
-    score = engine.score_summary(engine.score(findings))
-    data = {
-        "findings": [f.__dict__ for f in findings],
-        "score": score,
-        "error_counts": engine.error_type_counts(findings),
-        "fixed": None,
-    }
-    if auto_fix:
-        fixed_text, n_fixed, n_manual, details = eng.auto_fix(report, findings)
-        data["fixed"] = {"fixed_text": fixed_text, "n_fixed": n_fixed,
-                         "n_manual": n_manual, "details": details}
-    return data
+        return _run_qc_rules(report, meta, auto_fix)
+    # LLM 模式（api=云端通义千问 / local=本地 ollama）
+    try:
+        import llm_engine
+        eng = llm_engine.LLMEngine()
+    except Exception:  # silent-except-ok: LLM 引擎不可用即降级规则引擎，质控结果仍完整返回
+        return _run_qc_rules(report, meta, auto_fix)
+    return _run_qc_with_engine(eng, report, meta, auto_fix)
 # 2026-12-17 删除：本文件曾有一整份 RIS 轮询实现（_poll_path/_poll_config/
 # _save_poll_config/_ris_poll_once/datetime_now_iso），但**没有任何调用者** ——
 # 真正在跑的是 server/ris_runtime.py::ris_poll_once（带互斥锁、写 dept_id 归属、
