@@ -206,7 +206,10 @@ def init_db() -> None:
         _applied = _mig.run_migrations(engine)
         if _applied:
             try:
-                from server.log_utils import get_logger
+                try:
+                    from .log_utils import get_logger
+                except ImportError:
+                    from log_utils import get_logger
                 get_logger().info("数据库迁移完成：%s", ", ".join(_applied))
             except Exception:       # silent-except-ok: 仅仅是补一条日志，失败不能影响启动
                 pass

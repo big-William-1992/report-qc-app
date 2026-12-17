@@ -21,8 +21,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import random
-import itertools
-from typing import List, Tuple, Dict, Any
+from typing import List, Tuple, Dict
 
 # ===== 报告模板 =====
 TEMPLATES: Dict[str, Dict[str, List[str]]] = {

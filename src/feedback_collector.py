@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import hashlib
 from typing import Any, Dict, List, Optional, Tuple
@@ -28,6 +29,10 @@ DATA_DIR = paths.feedback_data_dir()
 PENDING_FILE = os.path.join(DATA_DIR, "pending.json")
 REVIEWED_FILE = os.path.join(DATA_DIR, "reviewed.json")
 DELTA_FILE = os.path.join(DATA_DIR, "whitelist_delta.json")
+
+# 质控通路（UI / PACS 推送 / RIS 轮询）在多线程下都会调 collect()，而它是
+# 读-改-写整个 pending.json：不加锁会互相覆盖、丢条目。审核写回同理。
+_WRITE_LOCK = threading.Lock()
 
 
 def _ensure_dir():
@@ -68,6 +73,13 @@ def collect(findings: List[Any], report_text: str, context: Optional[dict] = Non
     Returns:
         新增的待审核条数
     """
+    with _WRITE_LOCK:
+        return _collect_locked(findings, report_text, context)
+
+
+def _collect_locked(findings: List[Any], report_text: str,
+                    context: Optional[dict]) -> int:
+    """collect() 的临界区体（调用方已持 _WRITE_LOCK）。"""
     _ensure_dir()
     pending = _load_json(PENDING_FILE)
     existing_keys = {(p["text_hash"], p["seg"]) for p in pending}
@@ -146,6 +158,12 @@ def review_one(item_id: str, verdict: str, note: str = "") -> bool:
     Returns:
         是否成功
     """
+    with _WRITE_LOCK:
+        return _review_one_locked(item_id, verdict, note)
+
+
+def _review_one_locked(item_id: str, verdict: str, note: str) -> bool:
+    """review_one() 的临界区体（调用方已持 _WRITE_LOCK）。"""
     _ensure_dir()
     pending = _load_json(PENDING_FILE)
     reviewed = _load_json(REVIEWED_FILE)

@@ -16,10 +16,10 @@ qc 端点拆到 `routes/` 后，状态留在这里，路由模块只做参数校
 
 ## 与其它模块的关系
 
-⚠️ 注意：`server/deps.py` 里另有一份 `_run_qc`（会按 `QC_ENGINE` 环境变量选择
-LLM 引擎），与本模块的 `_run_qc`（**始终用规则引擎**）**行为不同**，且分别被
-`route_push`（用 deps 版）与 UI 路径（用本模块版）使用 —— 这是一个**已知的不一致**，
-待产品决策（是否让 UI 也遵循 QC_ENGINE）。详见 docs/OPEN_DECISIONS.md。
+`server/deps.py` 的 `_run_qc` 是兼容入口：规则模式下直接转发本模块（共享引擎
+单例与唯一实现）；只有 `QC_ENGINE=api/local` 时才自建 LLM 引擎并调用
+`_run_qc_with_engine`。UI 路径是否也应遵循 QC_ENGINE 仍待产品决策
+（见 docs/OPEN_DECISIONS.md）。
 """
 import os
 import threading
@@ -63,9 +63,18 @@ def _reload_engine_rules():
 
 
 def _run_qc(report: str, meta: dict, auto_fix: bool) -> dict:
-    eng = _get_engine()
-    # 走 engine.run_engine 而不是 eng.run：前者会顺带把 R19 沉进反馈待审队列。
-    # 2026-12-15 之前这里直接调 eng.run，导致反馈管道整体是死的（见 engine_core 注释）。
+    return _run_qc_with_engine(_get_engine(), report, meta, auto_fix)
+
+
+def _run_qc_with_engine(eng, report: str, meta: dict, auto_fix: bool) -> dict:
+    """单份报告质控的**唯一实现**：引擎由调用方传入。
+
+    2026-12-17 去重：此前 server/deps.py 另有一份 _run_qc，规则模式下每次新建
+    RuleEngine（不共享单例）→ /qc/rules 热更新对 PACS 推送/RIS 轮询不生效。
+
+    走 engine.run_engine 而不是 eng.run：前者会顺带把 R19 沉进反馈待审队列。
+    2026-12-15 之前这里直接调 eng.run，导致反馈管道整体是死的（见 engine_core 注释）。
+    """
     findings = engine.run_engine(eng, report, meta)
     score = engine.score_summary(engine.score(findings))
     data = {
