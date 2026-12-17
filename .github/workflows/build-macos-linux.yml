@@ -23,10 +23,10 @@ on:
   push:
     branches: [main]
 
-concurrency:
-  # 同一条分支上的两次运行不得重叠：两者都会重建 latest-desktop release。
-  group: build-desktop-${{ github.ref }}
-  cancel-in-progress: false
+# 不要加 workflow 级 concurrency（2026-12-17 实测回退）：cancel-in-progress: false
+# 仍会取消同组里**尚未分配到 runner 的 pending job**。macOS runner 排队常有十几分钟，
+# 期间任何新 push 都会把上一次的 build-macos 取消掉（连续两次 15 分钟后 cancelled，
+# runner_name 为空；手动 dispatch 无重叠时 4 分钟即成功）。
 
 jobs:
   build-macos:
