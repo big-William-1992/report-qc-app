@@ -4,6 +4,12 @@
 """
 import os
 import sys
+import tempfile
+
+# 默认隔离：未显式设置时，测试期一律落临时目录。否则未自设 QC_APPDATA 的用例会写进
+# 仓库 data/ 或真实用户目录，造成用例间污染与「干净克隆下结果不同」。
+if not os.environ.get("QC_APPDATA"):
+    os.environ["QC_APPDATA"] = tempfile.mkdtemp(prefix="qc_pytest_appdata_")
 
 _HERE = os.path.dirname(__file__)
 _ROOT = os.path.dirname(_HERE)

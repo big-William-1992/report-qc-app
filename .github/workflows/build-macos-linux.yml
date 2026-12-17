@@ -133,8 +133,8 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -z "$MACOS_CERT_P12" ]; then
-            echo "未配置 MACOS_CERT_P12，跳过公证"
+          if [ -z "$MACOS_CERT_P12" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "未配置证书或 Apple 公证凭据（APPLE_ID/APPLE_APP_PASSWORD/APPLE_TEAM_ID），跳过公证"
             exit 0
           fi
           xcrun notarytool submit "星衍AI放射质控-${{ env.APP_VERSION }}.dmg" \

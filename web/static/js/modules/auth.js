@@ -561,7 +561,11 @@ function _updCheckDue() {
 }
 
 function _markUpdCheck(ok) {
-  localStorage.setItem(_UPD_CHECK_KEY, JSON.stringify({ t: Date.now(), ok: !!ok }));
+  // localStorage 在隐私模式/配额满时会抛；本函数在失败分支里被调用，
+  // 绝不能让异常变成未处理的 Promise rejection。无持久化时退化为每次启动检查。
+  try {
+    localStorage.setItem(_UPD_CHECK_KEY, JSON.stringify({ t: Date.now(), ok: !!ok }));
+  } catch (e) { /* 无持久化不影响功能 */ }
 }
 
 async function autoCheckUpdate() {

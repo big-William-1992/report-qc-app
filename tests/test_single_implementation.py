@@ -244,3 +244,31 @@ def test_qc_compute_endpoints_all_rate_limited():
     assert not missing_routes, f"这些质控端点不见了（改名/删除？）：{sorted(missing_routes)}"
     unguarded = sorted(r for r, ok in found.items() if not ok)
     assert not unguarded, f"这些质控端点没有限流（_qc_rate_ok）：{unguarded}"
+
+
+def test_no_duplicate_top_level_definitions():
+    """同一模块内不得有两个同名顶层函数/类（合并残留守卫）。
+
+    2026-12 实例：`server/security.py` 里 `require_license_active` 被定义两次，
+    后者静默覆盖前者，两个实现还不一样。这是并行开发 + 合并事故的典型产物：
+    不报错、测试也全绿，只有人工看 diff 才能发现。
+    """
+    import ast
+    dupes = []
+    for base in (_SRC, _SERVER):
+        for path in glob.glob(os.path.join(base, "**", "*.py"), recursive=True):
+            with open(path, encoding="utf-8") as fh:
+                try:
+                    tree = ast.parse(fh.read(), filename=path)
+                except SyntaxError:
+                    continue
+            seen = {}
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    if node.name in seen:
+                        dupes.append(
+                            f"{os.path.relpath(path, _ROOT)}: {node.name} "
+                            f"（第 {seen[node.name]} 行与第 {node.lineno} 行）")
+                    else:
+                        seen[node.name] = node.lineno
+    assert not dupes, "同一模块内重复定义（合并残留，后者会静默覆盖前者）：\n" + "\n".join(dupes)
