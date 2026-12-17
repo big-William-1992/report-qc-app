@@ -899,11 +899,13 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install pytest (conftest 依赖)
-        # test_windows_update.py 复用 tests/conftest.py 的 subprocess_env，而 conftest
-        # 在模块级 import pytest 并定义 fixture。本 job 不跑 pytest，但不装 pytest 时
-        # 仅 import conftest 就会 ModuleNotFoundError（2026-12-17 去掉 continue-on-error 后暴露）。
-        run: python -m pip install pytest
+      - name: Install dependencies + pytest
+        # 本 job 真实运行 auto_updater（下载、验签、安装）：需要应用运行期依赖，
+        # 尤其是 cryptography（Ed25519 验签）。conftest 还在模块级 import pytest。
+        # 2026-12-17 之前这些都没装——continue-on-error 把 ModuleNotFoundError 遮成了绿色。
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
       - name: Run Windows auto-update end-to-end test
         # 2026-12-17：去掉 continue-on-error。此前它掩盖了真实的 ModuleNotFoundError，
         # update 链路坏了也一路绿。失败必须阻断（test-update 是 publish 之后的最后一闸）。
