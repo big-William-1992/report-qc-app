@@ -23,10 +23,11 @@ on:
   push:
     branches: [main]
 
-# 不要加 workflow 级 concurrency（2026-12-17 实测回退）：cancel-in-progress: false
-# 仍会取消同组里**尚未分配到 runner 的 pending job**。macOS runner 排队常有十几分钟，
-# 期间任何新 push 都会把上一次的 build-macos 取消掉（连续两次 15 分钟后 cancelled，
-# runner_name 为空；手动 dispatch 无重叠时 4 分钟即成功）。
+# 不要加 workflow 级 concurrency（2026-12-17 回退）：cancel-in-progress: false 下，
+# 同组中新 run 仍可能取消**尚未分配到 runner 的 pending job**（见 GitHub concurrency 文档）。
+# 另注：build-macos 在 push 触发的 run 里出现过排队 ~15 分钟后被 GitHub 取消
+# （runner_name 为空、0 step），而同一 commit 手动 dispatch 4 分钟即成功——
+# 那是 runner 调度问题，与 concurrency 无关，不能靠改这里解决。
 
 jobs:
   build-macos:

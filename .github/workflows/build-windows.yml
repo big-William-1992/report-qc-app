@@ -17,8 +17,8 @@ on:
   pull_request:
     branches: [main]
 
-# 不要加 workflow 级 concurrency（2026-12-17 实测回退）：cancel-in-progress: false
-# 仍会取消同组里**尚未分配到 runner 的 pending job**（macOS 侧已实证两次）。
+# 不要加 workflow 级 concurrency（2026-12-17 回退）：cancel-in-progress: false 下，
+# 同组中新 run 仍可能取消**尚未分配到 runner 的 pending job**（见 GitHub concurrency 文档）。
 # 发布重叠的防护应放在 publish 步骤内部（或靠人工节奏），而不是取消构建。
 
 jobs:
