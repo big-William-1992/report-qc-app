@@ -142,21 +142,21 @@ async function runQC() {
 function _showQcError(err) {
   const msg = (err && err.message) || String(err);
   let hint = '';
-  let icon = '⚠️';
+  let icon = 'warning';
   if (/fetch|Failed to fetch|NetworkError|网络|connect/i.test(msg)) {
-    icon = '🌐';
+    icon = 'globe';
     hint = '无法连接质控服务。请确认：<br>① 后端服务已启动（桌面版双击启动器）<br>② 网络正常，端口未被占用';
   } else if (/500|500 Internal|service error/i.test(msg)) {
-    icon = '🔧';
+    icon = 'wrench';
     hint = '后端处理出错（500）。请查看同目录 crash.log 获取详细堆栈，或重启服务后重试。';
   } else if (/401|403|未授权|无权限/i.test(msg)) {
-    icon = '🔐';
+    icon = 'lock';
     hint = '鉴权失败。请重新登录后重试；若持续出现请联系管理员检查账号权限。';
   } else if (/timeout|超时|timed out/i.test(msg)) {
-    icon = '⏱';
+    icon = 'clock';
     hint = '请求超时。可能是报告过长或引擎繁忙，请稍后重试或精简报告内容。';
   } else if (/empty|为空|无文本/i.test(msg)) {
-    icon = '📝';
+    icon = 'file';
     hint = '未识别到有效文本，请在「影像描述 / 影像诊断」输入框填写内容。';
   } else {
     hint = '发生未知错误，请截图反馈给管理员，并附上操作步骤。';
@@ -169,7 +169,7 @@ function _showQcError(err) {
   if (errBox) {
     errBox.style.display = 'block';
     errBox.innerHTML =
-      `<li class="error-row"><div class="empty-icon">${icon}</div>` +
+      `<li class="error-row"><div class="empty-icon">${ico(icon,'ico-xl')}</div>` +
       `<p><b>质控运行出错</b></p><p style="font-size:12px;color:var(--text-muted)">${hint}</p>` +
       `<p style="font-size:11px;color:var(--text-muted);opacity:.7">${escapeHtml(msg)}</p></li>`;
   }
@@ -241,7 +241,7 @@ function renderAnnotatedText() {
   if (!text) { box.innerHTML = ''; return; }
   const fds = _qcAnnoFindings;
   if (!fds.length) {
-    box.innerHTML = '<div class="empty-state" style="padding:16px"><div class="empty-icon">✅</div><p>未发现需要标注的问题</p></div>';
+    box.innerHTML = '<div class="empty-state" style="padding:16px"><div class="empty-icon">' + ico('check-circle','ico-xl') + '</div><p>未发现需要标注的问题</p></div>';
     return;
   }
   // 按 span 收集高亮片段（span 相对全文，可直接切）
@@ -309,17 +309,17 @@ function _renderFindingList() {
     if (isTypo && hasSug) {
       fixBtns = `
         <button class="btn btn-xs apply-fix-btn" onclick="applyFindingFix(${i})"
-          title="把报告中的「${escapeHtml(f.snippet || '')}」改为「${escapeHtml(f.suggestion || '')}」并重新质控">✏️ 应用修正</button>
+          title="把报告中的「${escapeHtml(f.snippet || '')}」改为「${escapeHtml(f.suggestion || '')}」并重新质控">${ico('edit','ico-sm')} 应用修正</button>
         <button class="btn btn-xs learn-btn" onclick="learnTypoFromFinding(this)"
           data-wrong="${escapeHtml(f.snippet || '')}" data-correct="${escapeHtml(f.suggestion || '')}"
-          title="把「${escapeHtml(f.snippet || '')}」→「${escapeHtml(f.suggestion || '')}」写入规则库，以后自动识别">📚 记入词库</button>`;
+          title="把「${escapeHtml(f.snippet || '')}」→「${escapeHtml(f.suggestion || '')}」写入规则库，以后自动识别">${ico('book','ico-sm')} 记入词库</button>`;
     } else if (hasSug) {
       fixBtns = `<span class="sug-text" title="建议修正文本">建议：${escapeHtml(f.suggestion)}</span>`;
     }
     const explainItems = Array.isArray(f.explain) ? f.explain.map(x => String(x || '')).filter(Boolean) : [];
     const explainText = explainItems.join('\n');
     const explainLine = explainItems.length ? `<div class="finding-explain" title="${escapeHtml(explainText)}">
-      <div class="finding-explain-preview">🔍 ${escapeHtml(explainItems[0])}</div>
+      <div class="finding-explain-preview">${ico('search','ico-sm')} ${escapeHtml(explainItems[0])}</div>
       ${explainItems.length > 1 ? `<details class="finding-explain-more">
         <summary>+${explainItems.length - 1} 条依据</summary>
         <div class="finding-explain-detail">${escapeHtml(explainItems.slice(1).join('\n'))}</div>
@@ -328,7 +328,7 @@ function _renderFindingList() {
     return `
     <li class="finding-item">
       <span class="severity-dot ${f.severity}"></span>
-      <span class="sev-badge ${m.cls}">${m.icon} ${m.label}</span>
+      <span class="sev-badge ${m.cls}">${ico(m.icon,'ico-sm')} ${m.label}</span>
       <div>
         <div class="finding-text ${m.cls}">${escapeHtml(f.message)}</div>
         <div class="finding-meta">${f.rule_id} · ${escapeHtml(f.category || '')}${fixBtns}</div>
@@ -394,7 +394,7 @@ function clearInput() {
   const fe2 = document.getElementById('findingEmpty');
   const fl2 = document.getElementById('findingList');
   if (fe2) { fe2.style.display = 'block'; fe2.innerHTML =
-    '<div class="empty-icon">📭</div><p>运行质控后在此显示发现</p>'; }
+    '<div class="empty-icon">' + ico('inbox','ico-xl') + '</div><p>运行质控后在此显示发现</p>'; }
   if (fl2) fl2.style.display = 'none';
   const fcnt = document.getElementById('findingCount');
   if (fcnt) fcnt.textContent = '0 条';
@@ -527,7 +527,7 @@ function onClipboardCopy(text) {
   const ic = document.getElementById('impressionCount');
   if (fc) fc.textContent = findings.length + ' 字';
   if (ic) ic.textContent = impression.length + ' 字';
-  toast('📋 检测到剪贴板新报告，已分栏填入并质控', 'success');
+  toast('检测到剪贴板新报告，已分栏填入并质控', 'success');
   // 先切到质控页再质控（runQC 依赖质控页 DOM 元素 findingListContainer 等；
   // 否则用户停在设置/样本库等页面时元素为 null，抛 Cannot set properties of null）
   if (document.getElementById('page-qc')) {

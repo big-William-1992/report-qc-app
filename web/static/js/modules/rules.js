@@ -92,7 +92,7 @@ async function learnTypoFromFinding(btn) {
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.message || '学习失败');
-    btn.textContent = '✓ 已学习';
+    btn.innerHTML = ico('check','ico-sm') + ' 已学习';
     btn.classList.add('done');
     toast(`已学习：${wrong} → ${correct}，下次自动识别`, 'success');
   } catch (err) {
@@ -133,7 +133,7 @@ async function scanReportsForTypos() {
     box.innerHTML = '<div class="muted">扫描失败：' + escapeHtml(err.message || err) + '</div>';
   } finally {
     btn && (btn.disabled = false);
-    btn && (btn.textContent = '🔄 扫描历史报告学习');
+    btn && (btn.innerHTML = ico('refresh','ico-sm') + ' 扫描历史报告学习');
   }
 }
 
@@ -149,7 +149,7 @@ async function adoptScanCandidate(btn, idx) {
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.message || '学习失败');
-    btn.textContent = '✓';
+    btn.innerHTML = ico('check','ico-sm');
     btn.classList.add('done');
     toast(`已学习：${c.wrong} → ${c.correct}`, 'success');
   } catch (err) {
@@ -312,7 +312,7 @@ function renderTypoTable() {
   if (cntEl) cntEl.textContent = `${rows.length} / ${keys.length} 条`;
   if (!rows.length) {
     tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:16px;">'
-      + (keys.length ? '没有匹配的词条' : '词库为空，点「＋ 新增」或「📥 批量导入」添加') + '</td></tr>';
+      + (keys.length ? '没有匹配的词条' : '词库为空，点「新增」或「批量导入」添加') + '</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(k => {

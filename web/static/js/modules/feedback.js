@@ -22,7 +22,7 @@ async function loadFeedback() {
     const res = await (await apiFetch('/api/v1/feedback/pending?limit=0')).json();
     const items = (res && res.data) || [];
     if (!items.length) {
-      body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">🎉 暂无待审核反馈</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">暂无待审核反馈</td></tr>';
       return;
     }
     body.innerHTML = items.map(it => {
@@ -46,8 +46,8 @@ async function loadFeedback() {
         <td style="font-size:12px;color:var(--text-muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${ctx}">${ctx}</td>
         <td style="white-space:nowrap;font-size:12px;color:var(--text-muted)">${escHtml((it.timestamp || '').slice(5, 16))}</td>
         <td style="white-space:nowrap">
-          <button class="btn btn-sm btn-primary" onclick="reviewFeedback('${escHtml(it.id)}','y')">✓ 真错字</button>
-          <button class="btn btn-sm btn-outline" onclick="reviewFeedback('${escHtml(it.id)}','n')">✗ 误报</button>
+          <button class="btn btn-sm btn-primary" onclick="reviewFeedback('${escHtml(it.id)}','y')">${ico('check','ico-sm')} 真错字</button>
+          <button class="btn btn-sm btn-outline" onclick="reviewFeedback('${escHtml(it.id)}','n')">${ico('close','ico-sm')} 误报</button>
           <button class="btn btn-sm btn-outline" onclick="reviewFeedback('${escHtml(it.id)}','s')">? 跳过</button>
         </td>
       </tr>`;

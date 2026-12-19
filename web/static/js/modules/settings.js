@@ -238,7 +238,7 @@ async function saveSettings() {
     document.documentElement.setAttribute('data-theme', payload.theme);
     localStorage.setItem('xy-theme', payload.theme);
     const t = document.getElementById('themeToggle');
-    if (t) t.textContent = payload.theme === 'dark' ? '☀️' : '🌙';
+    if (t) t.innerHTML = payload.theme === 'dark' ? ico('sun') : ico('moon');
     const u = document.getElementById('mUser'); if (u) u.value = payload.emp_id;
     const rf = document.getElementById('ocrRefresh'); if (rf) rf.checked = payload.screen_refresh_on_ocr;
     updateShortcutHints();

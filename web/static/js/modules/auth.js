@@ -266,11 +266,11 @@ function updateTrialBanner(status) {
   if (!status || status.activated) { b.style.display = 'none'; return; }
   if (status.trial_state === 'expired') {
     b.className = 'trial-banner expired';
-    b.textContent = '⚠ 免费试用期已结束，请到「设置 → 授权与激活」输入激活码以继续使用。';
+    b.textContent = '免费试用期已结束，请到「设置 → 授权与激活」输入激活码以继续使用。';
     b.style.display = 'block';
   } else if (status.trial_state === 'trial') {
     b.className = 'trial-banner';
-    b.textContent = '🕒 免费试用期剩余 ' + status.trial_days_left + ' 天（共 ' + status.trial_days_total + ' 天）';
+    b.textContent = '免费试用期剩余 ' + status.trial_days_left + ' 天（共 ' + status.trial_days_total + ' 天）';
     b.style.display = status.trial_days_left <= 14 ? 'block' : 'none';
   } else {
     b.style.display = 'none';
@@ -291,9 +291,9 @@ function refreshUserUI() {
   if (mr) {
     const st = window.LICENSE_STATUS;
     if (!st) mr.textContent = '';
-    else if (st.activated) mr.textContent = '✅ 已激活';
-    else if (st.trial_state === 'trial') mr.textContent = '🕒 试用期 ' + st.trial_days_left + ' 天';
-    else mr.textContent = '⚠ 需激活';
+    else if (st.activated) mr.textContent = '已激活';
+    else if (st.trial_state === 'trial') mr.textContent = '试用期 ' + st.trial_days_left + ' 天';
+    else mr.textContent = '需激活';
   }
   if (AUTH.empId) {
     const u = document.getElementById('mUser'); if (u) u.value = AUTH.empId;
@@ -309,9 +309,9 @@ function populateLicenseSettings() {
     window.LICENSE_STATUS = d.data;
     const st = d.data, el = document.getElementById('setLicenseStatus');
     if (el && st) {
-      if (st.activated) el.textContent = '✅ 已激活（永久）';
-      else if (st.trial_state === 'trial') el.textContent = '🕒 试用期 · 剩余 ' + st.trial_days_left + ' 天';
-      else el.textContent = '⚠ 试用期已结束，需激活';
+      if (st.activated) el.textContent = '已激活（永久）';
+      else if (st.trial_state === 'trial') el.textContent = '试用期 · 剩余 ' + st.trial_days_left + ' 天';
+      else el.textContent = '试用期已结束，需激活';
     }
     refreshUserUI();
     updateTrialBanner(st);
@@ -603,7 +603,7 @@ function openUpdateModal(info) {
   const act = document.getElementById('updActionBtn');
   act.style.display = '';
   act.disabled = false;
-  act.textContent = '⬇ 下载更新';
+  act.innerHTML = ico('download') + ' 下载更新';
   act.onclick = startUpdateDownload;
   const closeBtn = document.getElementById('updCloseBtn');
   closeBtn.disabled = false;
@@ -638,7 +638,7 @@ async function startUpdateDownload() {
     _updPoll = setInterval(_pollUpdateProgress, 800);
   } catch (e) {
     act.disabled = false;
-    act.textContent = '⬇ 下载更新';
+    act.innerHTML = ico('download') + ' 下载更新';
     _setUpdErr(e.message);
   }
 }
@@ -690,7 +690,7 @@ function _onUpdateReady() {
   const act = document.getElementById('updActionBtn');
   act.style.display = '';
   act.disabled = false;
-  act.textContent = '🔄 安装并重启';
+  act.innerHTML = ico('refresh') + ' 安装并重启';
   act.onclick = startUpdateInstall;
 }
 
@@ -718,7 +718,7 @@ async function startUpdateInstall() {
     closeBtn.textContent = '正在重启…';
   } catch (e) {
     act.disabled = false;
-    act.textContent = '🔄 安装并重启';
+    act.innerHTML = ico('refresh') + ' 安装并重启';
     _setUpdErr(e.message);
   }
 }
@@ -732,9 +732,9 @@ function refreshLicenseInfo() {
     // 更新授权状态文本
     const el = document.getElementById('setLicenseStatus');
     if (el) {
-      if (st.activated) el.textContent = '✅ 已激活（永久）';
-      else if (st.trial_state === 'trial') el.textContent = '🕒 试用期 · 剩余 ' + st.trial_days_left + ' 天';
-      else el.textContent = '⚠ 试用期已结束，需激活';
+      if (st.activated) el.textContent = '已激活（永久）';
+      else if (st.trial_state === 'trial') el.textContent = '试用期 · 剩余 ' + st.trial_days_left + ' 天';
+      else el.textContent = '试用期已结束，需激活';
     }
     // 更新试用告警
     const warn = document.getElementById('setLicenseWarning');
