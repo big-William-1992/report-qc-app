@@ -221,16 +221,10 @@ function toggleTheme() {
     _renderThemeIcon(saved);
   }
 })();
+// 主题按钮图标：暗色显示太阳（点了回亮色），亮色显示月亮。全站唯一实现。
 function _renderThemeIcon(theme) {
-  const moon = document.querySelector('.btn-theme-moon');
-  const sun = document.querySelector('.btn-theme-sun');
-  if (theme === 'dark') {
-    if (moon) moon.style.display = 'none';
-    if (sun) sun.style.display = '';
-  } else {
-    if (moon) moon.style.display = '';
-    if (sun) sun.style.display = 'none';
-  }
+  const t = document.getElementById('themeToggle');
+  if (t) t.innerHTML = theme === 'dark' ? ico('sun') : ico('moon');
 }
 
 function setVal(id, v) {
@@ -574,7 +568,7 @@ function _setRunQcBusy(on) {
   btn.disabled = on;
   const sc = (APP_SETTINGS && APP_SETTINGS.shortcuts && APP_SETTINGS.shortcuts.run_qc) || { key: 'Enter', mods: ['ctrl'] };
   const label = document.getElementById('btnRunQcLabel');
-  if (label) label.textContent = on ? '⏳ 质控运行中…' : ('运行质控 ' + fmtShortcut(sc));
+  if (label) label.innerHTML = on ? (ico('hourglass','ico-sm') + ' 质控运行中…') : ('运行质控 ' + fmtShortcut(sc));
   btn.classList.toggle('btn-busy', on);
 }
 async function runQC() {
@@ -1600,7 +1594,7 @@ function renderQueue() {
           : `<div class="queue-preview">${escapeHtml((it.text || '').replace(/\s+/g, ' ').slice(0, 120))}</div>`}
       </div>
       <div class="queue-acts">
-        <button class="btn btn-primary btn-sm" onclick="queueLoad('${it.id}')">▶ 加载质控</button>
+        <button class="btn btn-primary btn-sm" onclick="queueLoad('${it.id}')">${ico('play','ico-sm')} 加载质控</button>
         <button class="btn btn-outline btn-sm" onclick="queueRemove('${it.id}')">${ico('close','ico-sm')} 移除</button>
       </div>
     </div>`).join('');
@@ -3001,8 +2995,8 @@ function updateShortcutHints() {
   document.querySelectorAll('.tips-key[data-action]').forEach(el => {
     el.textContent = fmtShortcut(sc[el.dataset.action]);
   });
-  const run = document.getElementById('btnRunQc');
-  const runLabel = document.getElementById('btnRunQcLabel') || run;
+  // 只更新文字 span；按钮本身还有图标，不能整块覆盖
+  const runLabel = document.getElementById('btnRunQcLabel');
   if (runLabel) runLabel.textContent = '运行质控 ' + fmtShortcut(sc.run_qc);
 }
 function closeSettings() { document.getElementById('settingsModal').style.display = 'none'; }
@@ -3037,8 +3031,8 @@ async function saveSettings() {
     // 立即生效：主题 / 工号 / 抓屏开关
     document.documentElement.setAttribute('data-theme', payload.theme);
     localStorage.setItem('xy-theme', payload.theme);
-    const t = document.getElementById('themeToggle');
-    if (t) t.innerHTML = payload.theme === 'dark' ? ico('sun') : ico('moon');
+    // 复用 core.js 的唯一实现，避免两处各写一套
+    if (typeof _renderThemeIcon === 'function') _renderThemeIcon(payload.theme);
     const u = document.getElementById('mUser'); if (u) u.value = payload.emp_id;
     const rf = document.getElementById('ocrRefresh'); if (rf) rf.checked = payload.screen_refresh_on_ocr;
     updateShortcutHints();

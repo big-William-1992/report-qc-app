@@ -64,7 +64,7 @@ function _setRunQcBusy(on) {
   btn.disabled = on;
   const sc = (APP_SETTINGS && APP_SETTINGS.shortcuts && APP_SETTINGS.shortcuts.run_qc) || { key: 'Enter', mods: ['ctrl'] };
   const label = document.getElementById('btnRunQcLabel');
-  if (label) label.textContent = on ? '⏳ 质控运行中…' : ('运行质控 ' + fmtShortcut(sc));
+  if (label) label.innerHTML = on ? (ico('hourglass','ico-sm') + ' 质控运行中…') : ('运行质控 ' + fmtShortcut(sc));
   btn.classList.toggle('btn-busy', on);
 }
 async function runQC() {

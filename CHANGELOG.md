@@ -34,10 +34,37 @@
   补定制滚动条（暗环境下系统滚动条过亮）。
 - **状态徽章圆点**：`● 系统正常` 的写死字符换成 CSS `::before` 圆点，随徽章颜色。
 
+### 修复（v4.5.0 代码审核后补）
+- **暗色主题对比度回归（本轮最重）**：`--success-text` 等只在 `:root` 定义，暗色未覆盖 →
+  暗卡片上仅 3.13~3.47:1，**比修复前（旧原色 4.40~7.12）更差**。初版审计只在亮色下量，
+  漏了暗色。现暗色块单独定义浅色变体（`#3fb950`/`#d29922`/`#ff7b72`，6.2~6.8:1），
+  并把暗色 `--text-muted` 提到 `#8b949e`（3.75→5.60）、暗色主色提到 `#58a6ff`。
+- **「全量换」实际漏了 14 处**：初版替换正则只覆盖 emoji 码段（U+1F300+、U+2600-27BF），
+  `▶(25B6) ◀(25C0) ↺(21BA) ↩(21A9) ↑(2191) ⏰(23F0) ⏳(23F3) ℹ(2139)` 全在码段外 →
+  脚本没扫到，而我当时的「清零」自验与守卫测试用的是**同一套码段**，所以自己验不出来。
+  现全部换成 SVG，并把守卫正则扩到箭头块/技术符号块/几何图形块，逐类反向验证过。
+- **`▶ 运行质控` 的加载态从未生效**（`qc.js:67`）：JS 找 `btnRunQcLabel`，但 HTML 里
+  根本没有这个元素 → 「质控运行中…」永远不显示（AGENTS.md §14.0 类死代码）。
+  现补 `<span id="btnRunQcLabel">`，并去掉 `settings.js` 里「找不到 label 就覆盖整个按钮」
+  的兜底（会把图标一起冲掉）。
+- **主题按钮图标是死代码**：`_renderThemeIcon` 找 `.btn-theme-moon/.btn-theme-sun`，
+  这两个类不存在 → 切到暗色后图标永远是月亮。现改为更新 `#themeToggle`，
+  并把 `settings.js` 的第二套实现合并过来。
+- **`<option>` 里塞 `<svg>`**：HTML 解析在 option 内忽略该标签 → 反馈类型四个图标
+  静默不显示。现改回纯文字。
+- **sprite 双副本无同步**（AGENTS.md §7「写了但不生效的第二套实现」）：index.html 内联块
+  与 `icons/sprite.html` 内容相同但无构建保证，旧守卫只比较 symbol **名字**、不比内容 →
+  改 path/描边会静默失效。现新增 `tools/sync_icons.py`（sprite.html 为唯一源，
+  内联块由它生成），`--check` 已接进 `check_all.sh` 与 pytest。
+- **死图标/未导出**：删掉零引用的 `i-copy`/`i-brain`/`i-bug`/`i-download-into`；
+  `ico()` 补进 `core.js` 的 `export`。
+
 ### 验证
-- `pytest` 677 passed / 11 skipped、`ruff check .` 全绿、`rebuild_bundle.py --check` 同步。
-- 实机验证（ego-browser）：报告质控 / 质控看板 / 规则维护 / 待质控队列 四页 + 明暗双主题，
-  132 个 `<use>` 引用全部命中 sprite，0 缺失。
+- `pytest` 686 passed / 11 skipped（含 9 条 UI 守卫）、`ruff check .` 全绿、
+  `rebuild_bundle.py --check` 与 `sync_icons.py --check` 同步。
+- 反向验证：暗色回归、sprite 不同步、emoji 残留（▶↺⏰⏳ℹ◀ 逐类）都会让测试变红。
+- 实机验证（ego-browser）：明暗双主题、142 个图标引用 0 缺失、运行按钮加载态生效、
+  主题图标随点击在日/月之间正确切换。
 
 ---
 

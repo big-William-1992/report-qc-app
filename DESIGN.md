@@ -35,7 +35,10 @@ font-family: -apple-system, "system-ui", "SF Pro Display",
 | 中性信息 | `--info` | `#64748b` | 石板灰 |
 | 正文 | `--text-primary` | `#2d3436` | |
 | 次文本 | `--text-secondary` | `#636e72` | |
-| 弱文本 | `--text-muted` | `#b2bec3` | ⚠️ **对比度不足，需改 `#5f6b71`（1.90→4.80:1）** |
+| 弱文本 | `--text-muted` | `#5f6b71` | v4.5.0 由 `#b2bec3` 加深（1.90→5.49:1，达 WCAG AA） |
+| 状态文字（绿） | `--success-text` | `#14804f` | 文字专用深色变体；原 `--success` 留给背景（4.96:1） |
+| 状态文字（橙） | `--warning-text` | `#9a5a06` | 同上（5.47:1） |
+| 状态文字（红） | `--danger-text` | `#c4302f` | 同上（5.51:1） |
 | 边框 | `--border-color` | `#dce3ee` | |
 | 卡片底 | `--card-bg` | `#ffffff` | |
 | 页面底 | `--body-bg` | `#ecf0f6` | |
@@ -53,19 +56,27 @@ font-family: -apple-system, "system-ui", "SF Pro Display",
 
 **彩色左侧导航栏**（`--sidebar-bg: #1a1d2e` 深蓝黑 + `--sidebar-active: #2d6cdf` 高亮）是这套界面的身份。它区别于「灰屏 + 一个强调色」的通用 SaaS 默认——这是一块真正被赋予了颜色的 shell 而非装饰。
 
-## 图标系统（规划中）
+## 图标系统（v4.5.0 已落地）
 
-**当前问题**：137 处 emoji 当图标，跨机器渲染不一致，Windows 医院终端缺字/变丑。
-
-**目标**：一套自绘 SVG 图标（统一 `1.75` 描边、`currentColor` 跟随主题），内联 sprite + `<use>` 引用。图标库约 20–24 个，覆盖导航/操作/状态/语义标记四类。
+- **唯一源**：`web/static/icons/sprite.html`（63 个 symbol）
+- 规格：24×24 视图、1.75 描边、`currentColor` 跟随明暗主题
+- **内联到 index.html**：`<use href="#i-x">` 只能引用同文档 symbol，故必须内联。
+  内联块由 `tools/sync_icons.py` 从 sprite.html **生成**，勿手改：
+  ```bash
+  python3 tools/sync_icons.py          # 改完 sprite.html 后同步
+  python3 tools/sync_icons.py --check  # 校验（CI 与 check_all.sh 都跑）
+  ```
+- 前端用法：`ico('name')`（`innerHTML` 拼接）或 `<svg class="ico"><use href="#i-name"/></svg>`
+- 守卫：`tests/test_ui_icon_consistency.py` 9 条（残留符号/未定义引用/内联同步/
+  描边统一/死图标/明暗对比度）
 
 ## 无障碍基线（已达成，勿动）
 
 - ✅ `:focus-visible` 焦点环：`2px solid var(--primary)` + `offset:2px`
 - ✅ 明暗双主题（`[data-theme="dark"]`）
 - ✅ 语义化 HTML（`nav`/`button`/`aria-label`/`title`）
-- ⚠️ 待修：8 类对比度违规（见调色板表）
-- ⚠️ 待补：数字等宽、定制滚动条、textarea 占位符对比度
+- ✅ 对比度：明暗双主题均达 WCAG AA 4.5:1（v4.5.0 修复 8 类违规）
+- ✅ 数字等宽 `tabular-nums`、占位符对比度、定制滚动条
 
 ## 技术约束
 

@@ -47,6 +47,10 @@ else bad "ruff 发现致命问题"; fi
 if "$PY" tools/rebuild_bundle.py --check; then ok "app.bundle.js 同步且合法"; else
   bad "app.bundle.js 与 modules/ 不同步或含 import/export（运行 python3 tools/rebuild_bundle.py）"
 fi
+# 图标 sprite：icons/sprite.html 是唯一源，index.html 内联块由它生成（v4.5.0 起）
+if "$PY" tools/sync_icons.py --check; then ok "index.html 内联 sprite 与 icons/sprite.html 同步"; else
+  bad "index.html 内联 sprite 与 icons/sprite.html 不同步（运行 python3 tools/sync_icons.py）"
+fi
 
 # 4) 浏览器级解析判定（最接近真实加载；无 node 时跳过）
 if command -v node >/dev/null 2>&1; then

@@ -219,16 +219,10 @@ function toggleTheme() {
     _renderThemeIcon(saved);
   }
 })();
+// 主题按钮图标：暗色显示太阳（点了回亮色），亮色显示月亮。全站唯一实现。
 function _renderThemeIcon(theme) {
-  const moon = document.querySelector('.btn-theme-moon');
-  const sun = document.querySelector('.btn-theme-sun');
-  if (theme === 'dark') {
-    if (moon) moon.style.display = 'none';
-    if (sun) sun.style.display = '';
-  } else {
-    if (moon) moon.style.display = '';
-    if (sun) sun.style.display = 'none';
-  }
+  const t = document.getElementById('themeToggle');
+  if (t) t.innerHTML = theme === 'dark' ? ico('sun') : ico('moon');
 }
 
 function setVal(id, v) {
@@ -270,6 +264,6 @@ function comboEquals(sc, evt) {
   return k === evt.key;
 }
 
-export { apiFetch, toast, confirmAction, confirmModalResolve, topModalOverlay, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES };
+export { ico, apiFetch, toast, confirmAction, confirmModalResolve, topModalOverlay, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES };
 
 Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_SETTINGS, AUTH });

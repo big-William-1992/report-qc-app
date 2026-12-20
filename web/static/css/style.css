@@ -67,14 +67,22 @@
   --header-border: #21262d;
   --text-primary: #e6edf3;
   --text-secondary: #9aa6b2;
-  --text-muted: #6e7681;
+  --text-muted: #8b949e;     /* 3.75 → 5.60（暗卡片底） */
   --border-color: #2a313c;
   --primary-light: #16263a;
+  --primary: #58a6ff;        /* 暗色下主色需提亮：#2d6cdf 在暗底仅 3.55 */
   --success-light: #11261c;
   --warning-light: #2a2310;
   --danger-light: #2a1714;
   --info: #7d8590;
   --input-bg: #0d1117;
+
+  /* 暗色文字变体：-text 是给「深色背景」用的深色，暗色主题必须换成浅色，
+     否则 #14804f 等在暗卡片上只有 3.1~3.5:1（比修复前更差）。
+     取 GitHub 暗色主题色值，暗卡片底/暗徽章底均 ≥4.5。 */
+  --success-text: #3fb950;   /* 卡片 6.78 / 徽章底 6.27 */
+  --warning-text: #d29922;   /* 卡片 6.83 / 徽章底 6.18 */
+  --danger-text:  #ff7b72;   /* 卡片 6.83 / 徽章底 6.76 */
 }
 
 /* ---------- Reset & Base ---------- */

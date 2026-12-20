@@ -9,9 +9,10 @@
 <body>
 
 <!-- ========== SVG 图标 sprite（统一描边，currentColor 跟随主题） ========== -->
+<!-- BEGIN:icons-sprite -->
 <svg id="svg-sprite" xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <!-- 星衍放射质控系统图标库：统一 24x24 视图，1.75 描边，currentColor 跟随主题 -->
-<!-- 用法：svg.ico > use href=#i-qc，定义在 icons/sprite.html -->
+<!-- 用法：<svg class="ico"><use href="#i-qc"/></svg>，定义在 icons/sprite.html -->
 
 <defs>
   <symbol id="i-qc" viewBox="0 0 24 24">
@@ -88,10 +89,6 @@
     <path d="M5 18v1.5A1.5 1.5 0 006.5 21h11a1.5 1.5 0 001.5-1.5V18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
   </symbol>
 
-  <symbol id="i-copy" viewBox="0 0 24 24">
-    <rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/>
-    <path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1" fill="none" stroke="currentColor" stroke-width="1.75"/>
-  </symbol>
 
   <symbol id="i-save" viewBox="0 0 24 24">
     <path d="M5 4h11l3 3v13a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
@@ -264,20 +261,12 @@
     <path d="M4 21h16M12 8v6M9 11h6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
   </symbol>
 
-  <symbol id="i-brain" viewBox="0 0 24 24">
-    <path d="M12 5a3 3 0 00-5.5 1.5A3 3 0 004 9.5a3 3 0 001 5 3 3 0 002 4.5A3 3 0 0012 20V5z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
-    <path d="M12 5a3 3 0 015.5 1.5A3 3 0 0120 9.5a3 3 0 01-1 5 3 3 0 01-2 4.5A3 3 0 0112 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
-  </symbol>
 
   <symbol id="i-wrench" viewBox="0 0 24 24">
     <path d="M14.5 6.5a4 4 0 015 5L10 21l-3-3L16.5 8.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
     <path d="M14.5 6.5L17 4l3 3-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
   </symbol>
 
-  <symbol id="i-bug" viewBox="0 0 24 24">
-    <rect x="7" y="8" width="10" height="12" rx="5" fill="none" stroke="currentColor" stroke-width="1.75"/>
-    <path d="M9 8a3 3 0 016 0M3 12h4M17 12h4M3 17h4M17 17h4M12 12v4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
-  </symbol>
 
   <symbol id="i-keyboard" viewBox="0 0 24 24">
     <rect x="2.5" y="7" width="19" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/>
@@ -304,8 +293,33 @@
     <circle cx="4.5" cy="12" r="1.2" fill="currentColor"/>
     <circle cx="4.5" cy="18" r="1.2" fill="currentColor"/>
   </symbol>
+  <symbol id="i-play" viewBox="0 0 24 24">
+    <path d="M7 4.5l12 7.5-12 7.5V4.5z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24">
+    <path d="M4 10h9a5 5 0 010 10H8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 6l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24">
+    <path d="M20 12a8 8 0 11-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><path d="M20 3.5V8h-4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-trend-up" viewBox="0 0 24 24">
+    <path d="M4 17l5-6 4 3 7-8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 6h5v5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-alarm" viewBox="0 0 24 24">
+    <circle cx="12" cy="13" r="7.5" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M12 9.5V13l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 4.5L7.5 3M19 4.5L16.5 3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-hourglass" viewBox="0 0 24 24">
+    <path d="M7 3h10M7 21h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><path d="M7.5 3c0 4 2 5.5 4.5 7.5C9.5 12.5 7.5 14 7.5 18h9c0-4-2-5.5-4.5-7.5C14.5 8.5 16.5 7 16.5 3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-chevron-left" viewBox="0 0 24 24">
+    <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24">
+    <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
 </defs>
 </svg>
+<!-- END:icons-sprite -->
 
 
 
@@ -503,7 +517,7 @@
     <div class="topbar-right">
       <button class="topbar-btn" title="通知"><svg class="ico" aria-hidden="true"><use href="#i-bell"/></svg><span class="dot"></span></button>
       <button class="topbar-btn" title="意见反馈" onclick="openFeedback()"><svg class="ico" aria-hidden="true"><use href="#i-feedback"/></svg></button>
-      <button class="topbar-btn" id="themeToggle" title="切换明暗主题" onclick="toggleTheme()" data-theme-icon><svg class="ico" aria-hidden="true"><use href="#i-moon"/></svg></button>
+      <button class="topbar-btn" id="themeToggle" title="切换明暗主题" onclick="toggleTheme()"><svg class="ico" aria-hidden="true"><use href="#i-moon"/></svg></button>
       <button class="topbar-btn" title="设置" onclick="openSettings()"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg></button>
       <div class="user-dropdown" id="userDropdown" onclick="toggleUserMenu(event)">
         <div class="user-avatar" id="userAvatar">?</div>
@@ -571,9 +585,7 @@
 
           <!-- 操作按钮条 -->
           <div class="action-bar">
-            <button class="btn btn-primary btn-lg" id="btnRunQc" onclick="runQC()">
-              ▶ 运行质控 Ctrl+Enter
-            </button>
+            <button class="btn btn-primary btn-lg" id="btnRunQc" onclick="runQC()"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg><span id="btnRunQcLabel">运行质控 Ctrl+Enter</span></button>
             <button class="btn btn-outline" onclick="clearInput()"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg> 清空</button>
             <button class="btn btn-outline" onclick="pasteAndSplit()" title="一次复制报告全文（含描述+诊断），自动按标题分栏填入并立即质控"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg> 粘贴全文并质控</button>
             <button class="btn btn-outline" onclick="applyAllFixes()" title="自动修正所有确定性错别字（R8/R19），并重新质控"><svg class="ico" aria-hidden="true"><use href="#i-wand"/></svg> 一键采纳修正</button>
@@ -640,7 +652,7 @@
                 <button class="sev-filter active" data-sev="all" onclick="setSevFilter('all')">全部</button>
                 <button class="sev-filter" data-sev="high" onclick="setSevFilter('high')"><svg class="ico" aria-hidden="true"><use href="#i-ban"/></svg> 严重</button>
                 <button class="sev-filter" data-sev="medium" onclick="setSevFilter('medium')"><svg class="ico" aria-hidden="true"><use href="#i-warning"/></svg> 警告</button>
-                <button class="sev-filter" data-sev="low" onclick="setSevFilter('low')">ℹ 提示</button>
+                <button class="sev-filter" data-sev="low" onclick="setSevFilter('low')"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-info"/></svg> 提示</button>
                 <span style="flex:1"></span>
                 <button class="btn btn-xs btn-outline" onclick="submitMissedFeedback()"
                   title="引擎没发现问题但你发现了问题？告诉我们，用于改进（数据仅存本机）"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg> 漏报了问题？</button>
@@ -697,7 +709,7 @@
           <div>
             <div class="stat-value blue" id="statTotal">--</div>
             <div class="stat-label">累计质检报告</div>
-            <div class="stat-trend up" id="statTrendTotal">↑ --</div>
+            <div class="stat-trend up" id="statTrendTotal"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-trend-up"/></svg> --</div>
           </div>
           <div class="stat-icon blue"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg></div>
         </div>
@@ -705,7 +717,7 @@
           <div>
             <div class="stat-value green" id="statToday">--</div>
             <div class="stat-label">今日新增</div>
-            <div class="stat-trend up" id="statTrendToday">↑ --</div>
+            <div class="stat-trend up" id="statTrendToday"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-trend-up"/></svg> --</div>
           </div>
           <div class="stat-icon green"><svg class="ico" aria-hidden="true"><use href="#i-calendar"/></svg></div>
         </div>
@@ -713,7 +725,7 @@
           <div>
             <div class="stat-value orange" id="statWeek">--</div>
             <div class="stat-label">本周新增</div>
-            <div class="stat-trend up" id="statTrendWeek">↑ --</div>
+            <div class="stat-trend up" id="statTrendWeek"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-trend-up"/></svg> --</div>
           </div>
           <div class="stat-icon orange"><svg class="ico" aria-hidden="true"><use href="#i-calendar"/></svg></div>
         </div>
@@ -823,7 +835,7 @@
             <span>报告数：<b id="reportTotal">—</b></span>
             <span class="report-sev critical"><svg class="ico" aria-hidden="true"><use href="#i-ban"/></svg> 严重 <b id="reportCrit">0</b></span>
             <span class="report-sev warning"><svg class="ico" aria-hidden="true"><use href="#i-warning"/></svg> 警告 <b id="reportWarn">0</b></span>
-            <span class="report-sev info">ℹ 提示 <b id="reportInfo">0</b></span>
+            <span class="report-sev info"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-info"/></svg> 提示 <b id="reportInfo">0</b></span>
           </div>
         </div>
       </div>
@@ -885,7 +897,7 @@
             <!-- P0 主动轮询质检：后台定时拉取新报告 → 自动质控 → 入库 + 进队列 -->
             <div style="margin-top:18px;border-top:1px dashed var(--border-color);padding-top:14px;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-                <b style="font-size:13px;">⏰ 主动轮询质检（发现即质控）</b>
+                <b style="font-size:13px;"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-alarm"/></svg> 主动轮询质检（发现即质控）</b>
                 <span class="conn-status" id="pollStatus"><span class="led"></span> 未知</span>
               </div>
               <div class="resp-grid" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
@@ -1039,9 +1051,9 @@
           </div>
           <!-- 分页 -->
           <div id="auditPagination" style="display:flex;justify-content:center;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--border-color);">
-            <button class="btn btn-outline btn-sm" onclick="loadAudit(AUTH_PAGE - 1)" id="auditPrevBtn">◀ 上一页</button>
+            <button class="btn btn-outline btn-sm" onclick="loadAudit(AUTH_PAGE - 1)" id="auditPrevBtn"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-chevron-left"/></svg> 上一页</button>
             <span id="auditPageInfo" style="font-size:12px;color:var(--text-muted);"></span>
-            <button class="btn btn-outline btn-sm" onclick="loadAudit(AUTH_PAGE + 1)" id="auditNextBtn">下一页 ▶</button>
+            <button class="btn btn-outline btn-sm" onclick="loadAudit(AUTH_PAGE + 1)" id="auditNextBtn">下一页 <svg class="ico ico-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
           </div>
         </div>
       </div>
@@ -1104,8 +1116,8 @@
           <h3><span class="icon"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg></span> 规则词表维护（保存后立即生效）</h3>
           <div style="display:flex;gap:8px;align-items:center;">
             <span id="cfgStats" style="font-size:12px;color:var(--text-muted);margin-right:4px;">— 条</span>
-            <button class="btn btn-outline btn-sm" onclick="loadRulesConfig()">↺ 重新载入</button>
-            <button class="btn btn-outline btn-sm" onclick="revertRulesConfig()" title="撤销本次未保存的编辑">↩ 撤销</button>
+            <button class="btn btn-outline btn-sm" onclick="loadRulesConfig()"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-reload"/></svg> 重新载入</button>
+            <button class="btn btn-outline btn-sm" onclick="revertRulesConfig()" title="撤销本次未保存的编辑"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-undo"/></svg> 撤销</button>
             <button class="btn btn-danger btn-sm" onclick="resetRulesConfig()" title="恢复出厂默认规则库"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg> 恢复默认</button>
             <button class="btn btn-primary btn-sm" onclick="saveRulesConfig()"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg> 保存配置</button>
           </div>
@@ -1262,7 +1274,7 @@
         <span class="ocr-legend"><i style="background:#3b82f6"></i>病人基础信息</span>
         <span class="ocr-legend"><i style="background:#22c55e"></i>影像描述</span>
         <span class="ocr-legend"><i style="background:#f59e0b"></i>影像诊断</span>
-        <span class="ocr-reset" onclick="ocrResetBoxes()">↺ 重置框位置</span>
+        <span class="ocr-reset" onclick="ocrResetBoxes()"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-reload"/></svg> 重置框位置</span>
         <span class="ocr-hint" id="ocrStatus" style="margin-left:auto"></span>
       </div>
     </div>
@@ -1284,10 +1296,10 @@
         <div class="form-group">
           <label>反馈类型</label>
           <select id="fbCategory">
-            <option value="bug"><svg class="ico" aria-hidden="true"><use href="#i-bug"/></svg> 问题反馈</option>
-            <option value="feature"><svg class="ico" aria-hidden="true"><use href="#i-wand"/></svg> 功能建议</option>
-            <option value="question"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg> 使用咨询</option>
-            <option value="other"><svg class="ico" aria-hidden="true"><use href="#i-feedback"/></svg> 其他</option>
+            <option value="bug">问题反馈</option>
+            <option value="feature">功能建议</option>
+            <option value="question">使用咨询</option>
+            <option value="other">其他</option>
           </select>
         </div>
         <div class="form-group">
@@ -1375,7 +1387,7 @@
             <button class="btn btn-outline btn-sm sc-rebind" data-action="toggle_theme" onclick="_startCapture('toggle_theme', this)">重绑</button>
           </div>
         </div>
-        <button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="resetShortcuts()">↺ 恢复默认快捷键</button>
+        <button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="resetShortcuts()"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-reload"/></svg> 恢复默认快捷键</button>
       </div>
 
       <div class="settings-section" style="margin-top:18px;">
@@ -1520,7 +1532,7 @@
     <div class="modal-body" id="sampleModalBody" style="max-height:60vh;overflow:auto;"></div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeSampleModal()">关闭</button>
-      <button class="btn btn-outline" id="sampleLoadBtn">↩ 载入工作区</button>
+      <button class="btn btn-outline" id="sampleLoadBtn"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-undo"/></svg> 载入工作区</button>
       <button class="btn btn-outline" id="sampleExportWordBtn" title="导出质控报告单（Word 格式，无需额外依赖）"><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg> 导出 Word</button>
       <button class="btn btn-outline" id="sampleExportPdfBtn" title="导出质控报告单（PDF，需已安装 reportlab）"><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg> 导出 PDF</button>
       <button class="btn btn-danger" id="sampleDelBtn"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg> 删除样本</button>

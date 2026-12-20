@@ -47,7 +47,7 @@ function renderQueue() {
           : `<div class="queue-preview">${escapeHtml((it.text || '').replace(/\s+/g, ' ').slice(0, 120))}</div>`}
       </div>
       <div class="queue-acts">
-        <button class="btn btn-primary btn-sm" onclick="queueLoad('${it.id}')">▶ 加载质控</button>
+        <button class="btn btn-primary btn-sm" onclick="queueLoad('${it.id}')">${ico('play','ico-sm')} 加载质控</button>
         <button class="btn btn-outline btn-sm" onclick="queueRemove('${it.id}')">${ico('close','ico-sm')} 移除</button>
       </div>
     </div>`).join('');
