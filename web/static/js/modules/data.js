@@ -33,8 +33,8 @@ function renderQueue() {
   const box = document.getElementById('queueList');
   if (!box) return;
   if (!QUEUE_ITEMS.length) {
-    box.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div>' +
-      '<p>队列为空。通过「数据接入 → 全部加入队列」「框选 OCR 采集」或质控页「📥 加入队列」拉入报告。</p></div>';
+    box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('inbox','ico-xl') + '</div>' +
+      '<p>队列为空。通过「数据接入 → 全部加入队列」「框选 OCR 采集」或质控页「加入队列」拉入报告。</p></div>';
     return;
   }
   box.innerHTML = QUEUE_ITEMS.map(it => `
@@ -47,8 +47,8 @@ function renderQueue() {
           : `<div class="queue-preview">${escapeHtml((it.text || '').replace(/\s+/g, ' ').slice(0, 120))}</div>`}
       </div>
       <div class="queue-acts">
-        <button class="btn btn-primary btn-sm" onclick="queueLoad('${it.id}')">▶ 加载质控</button>
-        <button class="btn btn-outline btn-sm" onclick="queueRemove('${it.id}')">✕ 移除</button>
+        <button class="btn btn-primary btn-sm" onclick="queueLoad('${it.id}')">${ico('play','ico-sm')} 加载质控</button>
+        <button class="btn btn-outline btn-sm" onclick="queueRemove('${it.id}')">${ico('close','ico-sm')} 移除</button>
       </div>
     </div>`).join('');
 }
@@ -225,7 +225,7 @@ async function loadErrorTypes() {
     const entries = Object.entries(stats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
     document.getElementById('errTypeTotal').textContent = entries.length + ' 项';
     if (!entries.length) {
-      box.innerHTML = '<div class="empty-state"><div class="empty-icon">✅</div><p>暂无错误记录</p></div>';
+      box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('check-circle','ico-xl') + '</div><p>暂无错误记录</p></div>';
       return;
     }
     const max = Math.max(...entries.map(e => e[1]), 1);
@@ -240,7 +240,7 @@ async function loadErrorTypes() {
       </div>`).join('') +
       `<div style="margin-top:10px;font-size:12px;color:var(--text-muted);text-align:right;">共 ${sum} 条发现</div>`;
   } catch (e) {
-    box.innerHTML = '<div class="empty-state"><div class="empty-icon">⚠️</div><p>加载失败</p></div>';
+    box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('warning','ico-xl') + '</div><p>加载失败</p></div>';
   }
 }
 
@@ -255,7 +255,7 @@ async function loadTrend() {
     let entries = Object.entries(stats).sort((a, b) => a[0].localeCompare(b[0])).slice(-30);
     document.getElementById('trendTotal').textContent = entries.length + ' 天有数据';
     if (!entries.length) {
-      box.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><p>暂无数据</p></div>';
+      box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('inbox','ico-xl') + '</div><p>暂无数据</p></div>';
       return;
     }
     if (entries.length === 1) entries = [[entries[0][0], entries[0][1]], entries[0]]; // 单点也画得出线
@@ -289,7 +289,7 @@ async function loadTrend() {
       ${dots}${xLabels}
     </svg>`;
   } catch (e) {
-    box.innerHTML = '<div class="empty-state"><div class="empty-icon">⚠️</div><p>加载失败</p></div>';
+    box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('warning','ico-xl') + '</div><p>加载失败</p></div>';
   }
 }
 
@@ -337,7 +337,7 @@ function renderStatsReport(st) {
   const et = (st.error_type_top || []).slice(0, 8);
   const errBox = document.getElementById('reportErrTop');
   if (!errBox) return;
-  if (!et.length) { errBox.innerHTML = '<div class="empty-state"><div class="empty-icon">✅</div><p>该区间无质控问题</p></div>'; }
+  if (!et.length) { errBox.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('check-circle','ico-xl') + '</div><p>该区间无质控问题</p></div>'; }
   else {
     const max = Math.max(...et.map(e => e.count), 1);
     const colors = ['#e5484d', '#e8941a', '#f5b50a', '#2d6cdf', '#1fa971', '#7c6cf0', '#0ea5e9', '#db2777'];
@@ -353,7 +353,7 @@ function renderStatsReport(st) {
   const rt = (st.rule_top || []).slice(0, 8);
   const ruleBox = document.getElementById('reportRuleTop');
   if (!ruleBox) return;
-  if (!rt.length) { ruleBox.innerHTML = '<div class="empty-state"><div class="empty-icon">✅</div><p>该区间无规则命中</p></div>'; }
+  if (!rt.length) { ruleBox.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('check-circle','ico-xl') + '</div><p>该区间无规则命中</p></div>'; }
   else {
     const max = Math.max(...rt.map(e => e.count), 1);
     ruleBox.innerHTML = rt.map(e => `
@@ -368,7 +368,7 @@ function renderStatsReport(st) {
   const dr = (st.doctor_rank || []).slice(0, 8);
   const drBox = document.getElementById('reportDoctorRank');
   if (!drBox) return;
-  if (!dr.length) { drBox.innerHTML = '<div class="empty-state"><div class="empty-icon">👨‍⚕️</div><p>该区间无医生质控记录</p></div>'; }
+  if (!dr.length) { drBox.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('doctor','ico-xl') + '</div><p>该区间无医生质控记录</p></div>'; }
   else {
     const max = Math.max(...dr.map(d => d.findings), 1);
     drBox.innerHTML = dr.map((d, i) => `
@@ -450,8 +450,8 @@ async function loadSamples() {
         <td><span class="tag ${(r.scores?.accuracy||0)>=90?'success':'warning'}">${(r.scores?.accuracy||0).toFixed(0)}</span></td>
         <td><span class="tag ${(r.scores?.completeness||0)>=90?'success':'warning'}">${(r.scores?.completeness||0).toFixed(0)}</span></td>
         <td style="white-space:nowrap;">
-          <button class="btn btn-outline btn-sm" onclick="viewSample(${r.id})">👁 查看</button>
-          <button class="btn btn-outline btn-sm" onclick="deleteSample(${r.id})">🗑</button>
+          <button class="btn btn-outline btn-sm" onclick="viewSample(${r.id})">${ico('eye','ico-sm')} 查看</button>
+          <button class="btn btn-outline btn-sm" onclick="deleteSample(${r.id})">${ico('trash','ico-sm')}</button>
         </td>
       </tr>
     `).join('');
@@ -470,7 +470,7 @@ async function viewSample(sid) {
     let scores = {};
     try { scores = JSON.parse(s.scores_json || '{}'); } catch (e) {}
 
-    document.getElementById('sampleModalTitle').textContent = `📄 样本 #${s.id} · ${s.patient || '未知患者'}`;
+    document.getElementById('sampleModalTitle').innerHTML = ico('file') + ` 样本 #${s.id} · ${escapeHtml(s.patient || '未知患者')}`;
     document.getElementById('sampleModalBody').innerHTML = `
       <div class="sample-kv">
         <div><span>时间</span><b>${escapeHtml(s.ts || '--')}</b></div>
@@ -490,7 +490,7 @@ async function viewSample(sid) {
         const explainItems = Array.isArray(f.explain) ? f.explain.map(x => String(x || '')).filter(Boolean) : [];
         const explainText = explainItems.join('\n');
         const explainLine = explainItems.length ? `<div class="finding-explain" title="${escapeHtml(explainText)}">
-          <div class="finding-explain-preview">🔍 ${escapeHtml(explainItems[0])}</div>
+          <div class="finding-explain-preview">${ico('search','ico-sm')} ${escapeHtml(explainItems[0])}</div>
           ${explainItems.length > 1 ? `<details class="finding-explain-more">
             <summary>+${explainItems.length - 1} 条依据</summary>
             <div class="finding-explain-detail">${escapeHtml(explainItems.slice(1).join('\n'))}</div>
@@ -498,7 +498,7 @@ async function viewSample(sid) {
         </div>` : '';
         return `<li class="finding-item">
           <span class="severity-dot ${f.severity}"></span>
-          <span class="sev-badge ${m.cls}">${m.icon} ${m.label}</span>
+          <span class="sev-badge ${m.cls}">${ico(m.icon,'ico-sm')} ${m.label}</span>
           <div><div class="finding-text ${m.cls}">${escapeHtml(f.message)}</div>
           <div class="finding-meta">${escapeHtml(f.rule_id || '')} · ${escapeHtml(f.error_type || '')}</div>${explainLine}</div>
         </li>`; }).join('')}</ul>`

@@ -3,6 +3,13 @@
  * SPA 路由 / API 交互 / 结果渲染
  */
 
+// ==================== SVG 图标助手 ====================
+// 图标 sprite 内联在 index.html 顶部，通过 use 标签引用（#i- 加图标名）。
+// 返回字符串，供 innerHTML 拼接；textContent 场景请改用纯文本。
+function ico(name, cls = '') {
+  return `<svg class="ico${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+
 // ==================== SPA 页面切换 ====================
 const PAGE_TITLES = {
   qc:        { title: '报告质控',     sub: 'AI 驱动的放射报告质量检测引擎' },
@@ -212,16 +219,10 @@ function toggleTheme() {
     _renderThemeIcon(saved);
   }
 })();
+// 主题按钮图标：暗色显示太阳（点了回亮色），亮色显示月亮。全站唯一实现。
 function _renderThemeIcon(theme) {
-  const moon = document.querySelector('.btn-theme-moon');
-  const sun = document.querySelector('.btn-theme-sun');
-  if (theme === 'dark') {
-    if (moon) moon.style.display = 'none';
-    if (sun) sun.style.display = '';
-  } else {
-    if (moon) moon.style.display = '';
-    if (sun) sun.style.display = 'none';
-  }
+  const t = document.getElementById('themeToggle');
+  if (t) t.innerHTML = theme === 'dark' ? ico('sun') : ico('moon');
 }
 
 function setVal(id, v) {
@@ -263,6 +264,6 @@ function comboEquals(sc, evt) {
   return k === evt.key;
 }
 
-export { apiFetch, toast, confirmAction, confirmModalResolve, topModalOverlay, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES };
+export { ico, apiFetch, toast, confirmAction, confirmModalResolve, topModalOverlay, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES };
 
 Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_SETTINGS, AUTH });

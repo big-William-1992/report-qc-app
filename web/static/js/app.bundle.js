@@ -5,6 +5,13 @@
  * SPA 路由 / API 交互 / 结果渲染
  */
 
+// ==================== SVG 图标助手 ====================
+// 图标 sprite 内联在 index.html 顶部，通过 use 标签引用（#i- 加图标名）。
+// 返回字符串，供 innerHTML 拼接；textContent 场景请改用纯文本。
+function ico(name, cls = '') {
+  return `<svg class="ico${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+
 // ==================== SPA 页面切换 ====================
 const PAGE_TITLES = {
   qc:        { title: '报告质控',     sub: 'AI 驱动的放射报告质量检测引擎' },
@@ -214,16 +221,10 @@ function toggleTheme() {
     _renderThemeIcon(saved);
   }
 })();
+// 主题按钮图标：暗色显示太阳（点了回亮色），亮色显示月亮。全站唯一实现。
 function _renderThemeIcon(theme) {
-  const moon = document.querySelector('.btn-theme-moon');
-  const sun = document.querySelector('.btn-theme-sun');
-  if (theme === 'dark') {
-    if (moon) moon.style.display = 'none';
-    if (sun) sun.style.display = '';
-  } else {
-    if (moon) moon.style.display = '';
-    if (sun) sun.style.display = 'none';
-  }
+  const t = document.getElementById('themeToggle');
+  if (t) t.innerHTML = theme === 'dark' ? ico('sun') : ico('moon');
 }
 
 function setVal(id, v) {
@@ -272,9 +273,9 @@ Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_S
 
 // 严重度元数据：图标 + 文字（色盲可用）
 const SEV_META = {
-  high:   { icon: '⛔', label: '严重', cls: 'danger' },
-  medium: { icon: '⚠', label: '警告', cls: 'warning' },
-  low:    { icon: 'ℹ', label: '提示', cls: 'info' },
+  high:   { icon: 'ban', label: '严重', cls: 'danger' },
+  medium: { icon: 'warning', label: '警告', cls: 'warning' },
+  low:    { icon: 'info', label: '提示', cls: 'info' },
 };
 
 // 窄屏（≤1024px）侧边栏抽屉：展开/收起 + 遮罩
@@ -381,7 +382,7 @@ async function loadUsers() {
           </select>
         </td>
         <td style="white-space:nowrap;">
-          <button class="btn btn-outline btn-sm" onclick="resetUserPwd('${escapeHtml(u.emp_id)}')">🔑 重置密码</button>
+          <button class="btn btn-outline btn-sm" onclick="resetUserPwd('${escapeHtml(u.emp_id)}')">${ico('key','ico-sm')} 重置密码</button>
           ${disabledBtn}
         </td>
       </tr>`;
@@ -567,7 +568,7 @@ function _setRunQcBusy(on) {
   btn.disabled = on;
   const sc = (APP_SETTINGS && APP_SETTINGS.shortcuts && APP_SETTINGS.shortcuts.run_qc) || { key: 'Enter', mods: ['ctrl'] };
   const label = document.getElementById('btnRunQcLabel');
-  if (label) label.textContent = on ? '⏳ 质控运行中…' : ('运行质控 ' + fmtShortcut(sc));
+  if (label) label.innerHTML = on ? (ico('hourglass','ico-sm') + ' 质控运行中…') : ('运行质控 ' + fmtShortcut(sc));
   btn.classList.toggle('btn-busy', on);
 }
 async function runQC() {
@@ -645,21 +646,21 @@ async function runQC() {
 function _showQcError(err) {
   const msg = (err && err.message) || String(err);
   let hint = '';
-  let icon = '⚠️';
+  let icon = 'warning';
   if (/fetch|Failed to fetch|NetworkError|网络|connect/i.test(msg)) {
-    icon = '🌐';
+    icon = 'globe';
     hint = '无法连接质控服务。请确认：<br>① 后端服务已启动（桌面版双击启动器）<br>② 网络正常，端口未被占用';
   } else if (/500|500 Internal|service error/i.test(msg)) {
-    icon = '🔧';
+    icon = 'wrench';
     hint = '后端处理出错（500）。请查看同目录 crash.log 获取详细堆栈，或重启服务后重试。';
   } else if (/401|403|未授权|无权限/i.test(msg)) {
-    icon = '🔐';
+    icon = 'lock';
     hint = '鉴权失败。请重新登录后重试；若持续出现请联系管理员检查账号权限。';
   } else if (/timeout|超时|timed out/i.test(msg)) {
-    icon = '⏱';
+    icon = 'clock';
     hint = '请求超时。可能是报告过长或引擎繁忙，请稍后重试或精简报告内容。';
   } else if (/empty|为空|无文本/i.test(msg)) {
-    icon = '📝';
+    icon = 'file';
     hint = '未识别到有效文本，请在「影像描述 / 影像诊断」输入框填写内容。';
   } else {
     hint = '发生未知错误，请截图反馈给管理员，并附上操作步骤。';
@@ -672,7 +673,7 @@ function _showQcError(err) {
   if (errBox) {
     errBox.style.display = 'block';
     errBox.innerHTML =
-      `<li class="error-row"><div class="empty-icon">${icon}</div>` +
+      `<li class="error-row"><div class="empty-icon">${ico(icon,'ico-xl')}</div>` +
       `<p><b>质控运行出错</b></p><p style="font-size:12px;color:var(--text-muted)">${hint}</p>` +
       `<p style="font-size:11px;color:var(--text-muted);opacity:.7">${escapeHtml(msg)}</p></li>`;
   }
@@ -744,7 +745,7 @@ function renderAnnotatedText() {
   if (!text) { box.innerHTML = ''; return; }
   const fds = _qcAnnoFindings;
   if (!fds.length) {
-    box.innerHTML = '<div class="empty-state" style="padding:16px"><div class="empty-icon">✅</div><p>未发现需要标注的问题</p></div>';
+    box.innerHTML = '<div class="empty-state" style="padding:16px"><div class="empty-icon">' + ico('check-circle','ico-xl') + '</div><p>未发现需要标注的问题</p></div>';
     return;
   }
   // 按 span 收集高亮片段（span 相对全文，可直接切）
@@ -812,17 +813,17 @@ function _renderFindingList() {
     if (isTypo && hasSug) {
       fixBtns = `
         <button class="btn btn-xs apply-fix-btn" onclick="applyFindingFix(${i})"
-          title="把报告中的「${escapeHtml(f.snippet || '')}」改为「${escapeHtml(f.suggestion || '')}」并重新质控">✏️ 应用修正</button>
+          title="把报告中的「${escapeHtml(f.snippet || '')}」改为「${escapeHtml(f.suggestion || '')}」并重新质控">${ico('edit','ico-sm')} 应用修正</button>
         <button class="btn btn-xs learn-btn" onclick="learnTypoFromFinding(this)"
           data-wrong="${escapeHtml(f.snippet || '')}" data-correct="${escapeHtml(f.suggestion || '')}"
-          title="把「${escapeHtml(f.snippet || '')}」→「${escapeHtml(f.suggestion || '')}」写入规则库，以后自动识别">📚 记入词库</button>`;
+          title="把「${escapeHtml(f.snippet || '')}」→「${escapeHtml(f.suggestion || '')}」写入规则库，以后自动识别">${ico('book','ico-sm')} 记入词库</button>`;
     } else if (hasSug) {
       fixBtns = `<span class="sug-text" title="建议修正文本">建议：${escapeHtml(f.suggestion)}</span>`;
     }
     const explainItems = Array.isArray(f.explain) ? f.explain.map(x => String(x || '')).filter(Boolean) : [];
     const explainText = explainItems.join('\n');
     const explainLine = explainItems.length ? `<div class="finding-explain" title="${escapeHtml(explainText)}">
-      <div class="finding-explain-preview">🔍 ${escapeHtml(explainItems[0])}</div>
+      <div class="finding-explain-preview">${ico('search','ico-sm')} ${escapeHtml(explainItems[0])}</div>
       ${explainItems.length > 1 ? `<details class="finding-explain-more">
         <summary>+${explainItems.length - 1} 条依据</summary>
         <div class="finding-explain-detail">${escapeHtml(explainItems.slice(1).join('\n'))}</div>
@@ -831,7 +832,7 @@ function _renderFindingList() {
     return `
     <li class="finding-item">
       <span class="severity-dot ${f.severity}"></span>
-      <span class="sev-badge ${m.cls}">${m.icon} ${m.label}</span>
+      <span class="sev-badge ${m.cls}">${ico(m.icon,'ico-sm')} ${m.label}</span>
       <div>
         <div class="finding-text ${m.cls}">${escapeHtml(f.message)}</div>
         <div class="finding-meta">${f.rule_id} · ${escapeHtml(f.category || '')}${fixBtns}</div>
@@ -897,7 +898,7 @@ function clearInput() {
   const fe2 = document.getElementById('findingEmpty');
   const fl2 = document.getElementById('findingList');
   if (fe2) { fe2.style.display = 'block'; fe2.innerHTML =
-    '<div class="empty-icon">📭</div><p>运行质控后在此显示发现</p>'; }
+    '<div class="empty-icon">' + ico('inbox','ico-xl') + '</div><p>运行质控后在此显示发现</p>'; }
   if (fl2) fl2.style.display = 'none';
   const fcnt = document.getElementById('findingCount');
   if (fcnt) fcnt.textContent = '0 条';
@@ -1030,7 +1031,7 @@ function onClipboardCopy(text) {
   const ic = document.getElementById('impressionCount');
   if (fc) fc.textContent = findings.length + ' 字';
   if (ic) ic.textContent = impression.length + ' 字';
-  toast('📋 检测到剪贴板新报告，已分栏填入并质控', 'success');
+  toast('检测到剪贴板新报告，已分栏填入并质控', 'success');
   // 先切到质控页再质控（runQC 依赖质控页 DOM 元素 findingListContainer 等；
   // 否则用户停在设置/样本库等页面时元素为 null，抛 Cannot set properties of null）
   if (document.getElementById('page-qc')) {
@@ -1161,7 +1162,7 @@ async function learnTypoFromFinding(btn) {
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.message || '学习失败');
-    btn.textContent = '✓ 已学习';
+    btn.innerHTML = ico('check','ico-sm') + ' 已学习';
     btn.classList.add('done');
     toast(`已学习：${wrong} → ${correct}，下次自动识别`, 'success');
   } catch (err) {
@@ -1202,7 +1203,7 @@ async function scanReportsForTypos() {
     box.innerHTML = '<div class="muted">扫描失败：' + escapeHtml(err.message || err) + '</div>';
   } finally {
     btn && (btn.disabled = false);
-    btn && (btn.textContent = '🔄 扫描历史报告学习');
+    btn && (btn.innerHTML = ico('refresh','ico-sm') + ' 扫描历史报告学习');
   }
 }
 
@@ -1218,7 +1219,7 @@ async function adoptScanCandidate(btn, idx) {
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.message || '学习失败');
-    btn.textContent = '✓';
+    btn.innerHTML = ico('check','ico-sm');
     btn.classList.add('done');
     toast(`已学习：${c.wrong} → ${c.correct}`, 'success');
   } catch (err) {
@@ -1381,7 +1382,7 @@ function renderTypoTable() {
   if (cntEl) cntEl.textContent = `${rows.length} / ${keys.length} 条`;
   if (!rows.length) {
     tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:16px;">'
-      + (keys.length ? '没有匹配的词条' : '词库为空，点「＋ 新增」或「📥 批量导入」添加') + '</td></tr>';
+      + (keys.length ? '没有匹配的词条' : '词库为空，点「新增」或「批量导入」添加') + '</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(k => {
@@ -1579,8 +1580,8 @@ function renderQueue() {
   const box = document.getElementById('queueList');
   if (!box) return;
   if (!QUEUE_ITEMS.length) {
-    box.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div>' +
-      '<p>队列为空。通过「数据接入 → 全部加入队列」「框选 OCR 采集」或质控页「📥 加入队列」拉入报告。</p></div>';
+    box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('inbox','ico-xl') + '</div>' +
+      '<p>队列为空。通过「数据接入 → 全部加入队列」「框选 OCR 采集」或质控页「加入队列」拉入报告。</p></div>';
     return;
   }
   box.innerHTML = QUEUE_ITEMS.map(it => `
@@ -1593,8 +1594,8 @@ function renderQueue() {
           : `<div class="queue-preview">${escapeHtml((it.text || '').replace(/\s+/g, ' ').slice(0, 120))}</div>`}
       </div>
       <div class="queue-acts">
-        <button class="btn btn-primary btn-sm" onclick="queueLoad('${it.id}')">▶ 加载质控</button>
-        <button class="btn btn-outline btn-sm" onclick="queueRemove('${it.id}')">✕ 移除</button>
+        <button class="btn btn-primary btn-sm" onclick="queueLoad('${it.id}')">${ico('play','ico-sm')} 加载质控</button>
+        <button class="btn btn-outline btn-sm" onclick="queueRemove('${it.id}')">${ico('close','ico-sm')} 移除</button>
       </div>
     </div>`).join('');
 }
@@ -1771,7 +1772,7 @@ async function loadErrorTypes() {
     const entries = Object.entries(stats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
     document.getElementById('errTypeTotal').textContent = entries.length + ' 项';
     if (!entries.length) {
-      box.innerHTML = '<div class="empty-state"><div class="empty-icon">✅</div><p>暂无错误记录</p></div>';
+      box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('check-circle','ico-xl') + '</div><p>暂无错误记录</p></div>';
       return;
     }
     const max = Math.max(...entries.map(e => e[1]), 1);
@@ -1786,7 +1787,7 @@ async function loadErrorTypes() {
       </div>`).join('') +
       `<div style="margin-top:10px;font-size:12px;color:var(--text-muted);text-align:right;">共 ${sum} 条发现</div>`;
   } catch (e) {
-    box.innerHTML = '<div class="empty-state"><div class="empty-icon">⚠️</div><p>加载失败</p></div>';
+    box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('warning','ico-xl') + '</div><p>加载失败</p></div>';
   }
 }
 
@@ -1801,7 +1802,7 @@ async function loadTrend() {
     let entries = Object.entries(stats).sort((a, b) => a[0].localeCompare(b[0])).slice(-30);
     document.getElementById('trendTotal').textContent = entries.length + ' 天有数据';
     if (!entries.length) {
-      box.innerHTML = '<div class="empty-state"><div class="empty-icon">📭</div><p>暂无数据</p></div>';
+      box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('inbox','ico-xl') + '</div><p>暂无数据</p></div>';
       return;
     }
     if (entries.length === 1) entries = [[entries[0][0], entries[0][1]], entries[0]]; // 单点也画得出线
@@ -1835,7 +1836,7 @@ async function loadTrend() {
       ${dots}${xLabels}
     </svg>`;
   } catch (e) {
-    box.innerHTML = '<div class="empty-state"><div class="empty-icon">⚠️</div><p>加载失败</p></div>';
+    box.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('warning','ico-xl') + '</div><p>加载失败</p></div>';
   }
 }
 
@@ -1883,7 +1884,7 @@ function renderStatsReport(st) {
   const et = (st.error_type_top || []).slice(0, 8);
   const errBox = document.getElementById('reportErrTop');
   if (!errBox) return;
-  if (!et.length) { errBox.innerHTML = '<div class="empty-state"><div class="empty-icon">✅</div><p>该区间无质控问题</p></div>'; }
+  if (!et.length) { errBox.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('check-circle','ico-xl') + '</div><p>该区间无质控问题</p></div>'; }
   else {
     const max = Math.max(...et.map(e => e.count), 1);
     const colors = ['#e5484d', '#e8941a', '#f5b50a', '#2d6cdf', '#1fa971', '#7c6cf0', '#0ea5e9', '#db2777'];
@@ -1899,7 +1900,7 @@ function renderStatsReport(st) {
   const rt = (st.rule_top || []).slice(0, 8);
   const ruleBox = document.getElementById('reportRuleTop');
   if (!ruleBox) return;
-  if (!rt.length) { ruleBox.innerHTML = '<div class="empty-state"><div class="empty-icon">✅</div><p>该区间无规则命中</p></div>'; }
+  if (!rt.length) { ruleBox.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('check-circle','ico-xl') + '</div><p>该区间无规则命中</p></div>'; }
   else {
     const max = Math.max(...rt.map(e => e.count), 1);
     ruleBox.innerHTML = rt.map(e => `
@@ -1914,7 +1915,7 @@ function renderStatsReport(st) {
   const dr = (st.doctor_rank || []).slice(0, 8);
   const drBox = document.getElementById('reportDoctorRank');
   if (!drBox) return;
-  if (!dr.length) { drBox.innerHTML = '<div class="empty-state"><div class="empty-icon">👨‍⚕️</div><p>该区间无医生质控记录</p></div>'; }
+  if (!dr.length) { drBox.innerHTML = '<div class="empty-state"><div class="empty-icon">' + ico('doctor','ico-xl') + '</div><p>该区间无医生质控记录</p></div>'; }
   else {
     const max = Math.max(...dr.map(d => d.findings), 1);
     drBox.innerHTML = dr.map((d, i) => `
@@ -1996,8 +1997,8 @@ async function loadSamples() {
         <td><span class="tag ${(r.scores?.accuracy||0)>=90?'success':'warning'}">${(r.scores?.accuracy||0).toFixed(0)}</span></td>
         <td><span class="tag ${(r.scores?.completeness||0)>=90?'success':'warning'}">${(r.scores?.completeness||0).toFixed(0)}</span></td>
         <td style="white-space:nowrap;">
-          <button class="btn btn-outline btn-sm" onclick="viewSample(${r.id})">👁 查看</button>
-          <button class="btn btn-outline btn-sm" onclick="deleteSample(${r.id})">🗑</button>
+          <button class="btn btn-outline btn-sm" onclick="viewSample(${r.id})">${ico('eye','ico-sm')} 查看</button>
+          <button class="btn btn-outline btn-sm" onclick="deleteSample(${r.id})">${ico('trash','ico-sm')}</button>
         </td>
       </tr>
     `).join('');
@@ -2016,7 +2017,7 @@ async function viewSample(sid) {
     let scores = {};
     try { scores = JSON.parse(s.scores_json || '{}'); } catch (e) {}
 
-    document.getElementById('sampleModalTitle').textContent = `📄 样本 #${s.id} · ${s.patient || '未知患者'}`;
+    document.getElementById('sampleModalTitle').innerHTML = ico('file') + ` 样本 #${s.id} · ${escapeHtml(s.patient || '未知患者')}`;
     document.getElementById('sampleModalBody').innerHTML = `
       <div class="sample-kv">
         <div><span>时间</span><b>${escapeHtml(s.ts || '--')}</b></div>
@@ -2036,7 +2037,7 @@ async function viewSample(sid) {
         const explainItems = Array.isArray(f.explain) ? f.explain.map(x => String(x || '')).filter(Boolean) : [];
         const explainText = explainItems.join('\n');
         const explainLine = explainItems.length ? `<div class="finding-explain" title="${escapeHtml(explainText)}">
-          <div class="finding-explain-preview">🔍 ${escapeHtml(explainItems[0])}</div>
+          <div class="finding-explain-preview">${ico('search','ico-sm')} ${escapeHtml(explainItems[0])}</div>
           ${explainItems.length > 1 ? `<details class="finding-explain-more">
             <summary>+${explainItems.length - 1} 条依据</summary>
             <div class="finding-explain-detail">${escapeHtml(explainItems.slice(1).join('\n'))}</div>
@@ -2044,7 +2045,7 @@ async function viewSample(sid) {
         </div>` : '';
         return `<li class="finding-item">
           <span class="severity-dot ${f.severity}"></span>
-          <span class="sev-badge ${m.cls}">${m.icon} ${m.label}</span>
+          <span class="sev-badge ${m.cls}">${ico(m.icon,'ico-sm')} ${m.label}</span>
           <div><div class="finding-text ${m.cls}">${escapeHtml(f.message)}</div>
           <div class="finding-meta">${escapeHtml(f.rule_id || '')} · ${escapeHtml(f.error_type || '')}</div>${explainLine}</div>
         </li>`; }).join('')}</ul>`
@@ -2494,7 +2495,7 @@ async function ocrRecognize() {
     if (btn) { btn.disabled = on; btn.textContent = on ? '识别中…' : '识别并填充'; }
   };
   if (ocrState.mode === 'screen') {
-    if (!ocrState.screen) { toast('请先点「🖥 截取 PACS 画面」', 'error'); return; }
+    if (!ocrState.screen) { toast('请先点「截取 PACS 画面」', 'error'); return; }
     setBusy(true);
     try {
       const regions = {};
@@ -2650,7 +2651,7 @@ function ocrFill(map, meta) {
 async function ocrPipeline() {
   try {
     if (ocrState.mode === 'screen') {
-      if (!ocrState.screen) { toast('请先点「🖥 截取 PACS 画面」', 'error'); return; }
+      if (!ocrState.screen) { toast('请先点「截取 PACS 画面」', 'error'); return; }
       const regions = {};
       ocrState.boxes.forEach(b => regions[b.key] = {
         x: +b.x.toFixed(4), y: +b.y.toFixed(4), w: +b.w.toFixed(4), h: +b.h.toFixed(4)
@@ -2717,11 +2718,11 @@ async function ocrOneClick() {
       regions = (r && r.data && r.data.web_regions) || null;
     } catch (e) { regions = null; }
     if (!regions || !(regions.basic || regions.findings || regions.impression)) {
-      toast('未记住框位：请先点「📷 框选设置」框选三区并「记住框位」', 'error');
+      toast('未记住框位：请先点「框选设置」框选三区并「记住框位」', 'error');
       return;
     }
 
-    toast('📷 正在识别 PACS 报告…');
+    toast('正在识别 PACS 报告…');
     // 2) 截屏前让出焦点，避免截到应用自身（仅 WebView 桌面端有效）
     _ocrHideApp();
     await new Promise(res => setTimeout(res, 350));
@@ -2994,8 +2995,8 @@ function updateShortcutHints() {
   document.querySelectorAll('.tips-key[data-action]').forEach(el => {
     el.textContent = fmtShortcut(sc[el.dataset.action]);
   });
-  const run = document.getElementById('btnRunQc');
-  const runLabel = document.getElementById('btnRunQcLabel') || run;
+  // 只更新文字 span；按钮本身还有图标，不能整块覆盖
+  const runLabel = document.getElementById('btnRunQcLabel');
   if (runLabel) runLabel.textContent = '运行质控 ' + fmtShortcut(sc.run_qc);
 }
 function closeSettings() { document.getElementById('settingsModal').style.display = 'none'; }
@@ -3030,8 +3031,8 @@ async function saveSettings() {
     // 立即生效：主题 / 工号 / 抓屏开关
     document.documentElement.setAttribute('data-theme', payload.theme);
     localStorage.setItem('xy-theme', payload.theme);
-    const t = document.getElementById('themeToggle');
-    if (t) t.textContent = payload.theme === 'dark' ? '☀️' : '🌙';
+    // 复用 core.js 的唯一实现，避免两处各写一套
+    if (typeof _renderThemeIcon === 'function') _renderThemeIcon(payload.theme);
     const u = document.getElementById('mUser'); if (u) u.value = payload.emp_id;
     const rf = document.getElementById('ocrRefresh'); if (rf) rf.checked = payload.screen_refresh_on_ocr;
     updateShortcutHints();
@@ -3350,7 +3351,7 @@ async function loadFeedback() {
     const res = await (await apiFetch('/api/v1/feedback/pending?limit=0')).json();
     const items = (res && res.data) || [];
     if (!items.length) {
-      body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">🎉 暂无待审核反馈</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:32px;">暂无待审核反馈</td></tr>';
       return;
     }
     body.innerHTML = items.map(it => {
@@ -3374,8 +3375,8 @@ async function loadFeedback() {
         <td style="font-size:12px;color:var(--text-muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${ctx}">${ctx}</td>
         <td style="white-space:nowrap;font-size:12px;color:var(--text-muted)">${escHtml((it.timestamp || '').slice(5, 16))}</td>
         <td style="white-space:nowrap">
-          <button class="btn btn-sm btn-primary" onclick="reviewFeedback('${escHtml(it.id)}','y')">✓ 真错字</button>
-          <button class="btn btn-sm btn-outline" onclick="reviewFeedback('${escHtml(it.id)}','n')">✗ 误报</button>
+          <button class="btn btn-sm btn-primary" onclick="reviewFeedback('${escHtml(it.id)}','y')">${ico('check','ico-sm')} 真错字</button>
+          <button class="btn btn-sm btn-outline" onclick="reviewFeedback('${escHtml(it.id)}','n')">${ico('close','ico-sm')} 误报</button>
           <button class="btn btn-sm btn-outline" onclick="reviewFeedback('${escHtml(it.id)}','s')">? 跳过</button>
         </td>
       </tr>`;
@@ -3693,11 +3694,11 @@ function updateTrialBanner(status) {
   if (!status || status.activated) { b.style.display = 'none'; return; }
   if (status.trial_state === 'expired') {
     b.className = 'trial-banner expired';
-    b.textContent = '⚠ 免费试用期已结束，请到「设置 → 授权与激活」输入激活码以继续使用。';
+    b.textContent = '免费试用期已结束，请到「设置 → 授权与激活」输入激活码以继续使用。';
     b.style.display = 'block';
   } else if (status.trial_state === 'trial') {
     b.className = 'trial-banner';
-    b.textContent = '🕒 免费试用期剩余 ' + status.trial_days_left + ' 天（共 ' + status.trial_days_total + ' 天）';
+    b.textContent = '免费试用期剩余 ' + status.trial_days_left + ' 天（共 ' + status.trial_days_total + ' 天）';
     b.style.display = status.trial_days_left <= 14 ? 'block' : 'none';
   } else {
     b.style.display = 'none';
@@ -3718,9 +3719,9 @@ function refreshUserUI() {
   if (mr) {
     const st = window.LICENSE_STATUS;
     if (!st) mr.textContent = '';
-    else if (st.activated) mr.textContent = '✅ 已激活';
-    else if (st.trial_state === 'trial') mr.textContent = '🕒 试用期 ' + st.trial_days_left + ' 天';
-    else mr.textContent = '⚠ 需激活';
+    else if (st.activated) mr.textContent = '已激活';
+    else if (st.trial_state === 'trial') mr.textContent = '试用期 ' + st.trial_days_left + ' 天';
+    else mr.textContent = '需激活';
   }
   if (AUTH.empId) {
     const u = document.getElementById('mUser'); if (u) u.value = AUTH.empId;
@@ -3736,9 +3737,9 @@ function populateLicenseSettings() {
     window.LICENSE_STATUS = d.data;
     const st = d.data, el = document.getElementById('setLicenseStatus');
     if (el && st) {
-      if (st.activated) el.textContent = '✅ 已激活（永久）';
-      else if (st.trial_state === 'trial') el.textContent = '🕒 试用期 · 剩余 ' + st.trial_days_left + ' 天';
-      else el.textContent = '⚠ 试用期已结束，需激活';
+      if (st.activated) el.textContent = '已激活（永久）';
+      else if (st.trial_state === 'trial') el.textContent = '试用期 · 剩余 ' + st.trial_days_left + ' 天';
+      else el.textContent = '试用期已结束，需激活';
     }
     refreshUserUI();
     updateTrialBanner(st);
@@ -4030,7 +4031,7 @@ function openUpdateModal(info) {
   const act = document.getElementById('updActionBtn');
   act.style.display = '';
   act.disabled = false;
-  act.textContent = '⬇ 下载更新';
+  act.innerHTML = ico('download') + ' 下载更新';
   act.onclick = startUpdateDownload;
   const closeBtn = document.getElementById('updCloseBtn');
   closeBtn.disabled = false;
@@ -4065,7 +4066,7 @@ async function startUpdateDownload() {
     _updPoll = setInterval(_pollUpdateProgress, 800);
   } catch (e) {
     act.disabled = false;
-    act.textContent = '⬇ 下载更新';
+    act.innerHTML = ico('download') + ' 下载更新';
     _setUpdErr(e.message);
   }
 }
@@ -4117,7 +4118,7 @@ function _onUpdateReady() {
   const act = document.getElementById('updActionBtn');
   act.style.display = '';
   act.disabled = false;
-  act.textContent = '🔄 安装并重启';
+  act.innerHTML = ico('refresh') + ' 安装并重启';
   act.onclick = startUpdateInstall;
 }
 
@@ -4145,7 +4146,7 @@ async function startUpdateInstall() {
     closeBtn.textContent = '正在重启…';
   } catch (e) {
     act.disabled = false;
-    act.textContent = '🔄 安装并重启';
+    act.innerHTML = ico('refresh') + ' 安装并重启';
     _setUpdErr(e.message);
   }
 }
@@ -4159,9 +4160,9 @@ function refreshLicenseInfo() {
     // 更新授权状态文本
     const el = document.getElementById('setLicenseStatus');
     if (el) {
-      if (st.activated) el.textContent = '✅ 已激活（永久）';
-      else if (st.trial_state === 'trial') el.textContent = '🕒 试用期 · 剩余 ' + st.trial_days_left + ' 天';
-      else el.textContent = '⚠ 试用期已结束，需激活';
+      if (st.activated) el.textContent = '已激活（永久）';
+      else if (st.trial_state === 'trial') el.textContent = '试用期 · 剩余 ' + st.trial_days_left + ' 天';
+      else el.textContent = '试用期已结束，需激活';
     }
     // 更新试用告警
     const warn = document.getElementById('setLicenseWarning');

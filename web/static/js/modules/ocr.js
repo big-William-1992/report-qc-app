@@ -236,7 +236,7 @@ async function ocrRecognize() {
     if (btn) { btn.disabled = on; btn.textContent = on ? '识别中…' : '识别并填充'; }
   };
   if (ocrState.mode === 'screen') {
-    if (!ocrState.screen) { toast('请先点「🖥 截取 PACS 画面」', 'error'); return; }
+    if (!ocrState.screen) { toast('请先点「截取 PACS 画面」', 'error'); return; }
     setBusy(true);
     try {
       const regions = {};
@@ -392,7 +392,7 @@ function ocrFill(map, meta) {
 async function ocrPipeline() {
   try {
     if (ocrState.mode === 'screen') {
-      if (!ocrState.screen) { toast('请先点「🖥 截取 PACS 画面」', 'error'); return; }
+      if (!ocrState.screen) { toast('请先点「截取 PACS 画面」', 'error'); return; }
       const regions = {};
       ocrState.boxes.forEach(b => regions[b.key] = {
         x: +b.x.toFixed(4), y: +b.y.toFixed(4), w: +b.w.toFixed(4), h: +b.h.toFixed(4)
@@ -459,11 +459,11 @@ async function ocrOneClick() {
       regions = (r && r.data && r.data.web_regions) || null;
     } catch (e) { regions = null; }
     if (!regions || !(regions.basic || regions.findings || regions.impression)) {
-      toast('未记住框位：请先点「📷 框选设置」框选三区并「记住框位」', 'error');
+      toast('未记住框位：请先点「框选设置」框选三区并「记住框位」', 'error');
       return;
     }
 
-    toast('📷 正在识别 PACS 报告…');
+    toast('正在识别 PACS 报告…');
     // 2) 截屏前让出焦点，避免截到应用自身（仅 WebView 桌面端有效）
     _ocrHideApp();
     await new Promise(res => setTimeout(res, 350));

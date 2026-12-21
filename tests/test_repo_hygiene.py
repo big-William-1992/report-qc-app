@@ -34,6 +34,7 @@ _LIVE_ROOT_DOCS = {
     "DEPLOYMENT.md", "DEVELOPMENT_GUIDE.md", "PRD.md", "TESTING_STRATEGY.md",
     "USER_GUIDE.md", "RELEASE_CHECKLIST.md", "VERSION_LIFECYCLE.md",
     "PRIVACY_POLICY.md", "TERMS_OF_SERVICE.md", "DATA_SECURITY.md",
+    "DESIGN.md",            # UI 设计系统（v4.5.0 起，impeccable 要求，供后续改动遵循）
     "LICENSE-HISTORY.md",   # 许可变更历史（事实声明，需与 LICENSE 同处根目录）
     "NOTICE.md",            # Required Notice + 第三方组件（PolyForm 要求随副本传递）
     "LLM质控层技术方案.md", "新Mac恢复步骤.md",

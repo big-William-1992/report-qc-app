@@ -2,9 +2,9 @@ import { toast, confirmAction, escapeHtml, APP_SETTINGS, AUTH, PAGE_TITLES } fro
 
 // 严重度元数据：图标 + 文字（色盲可用）
 const SEV_META = {
-  high:   { icon: '⛔', label: '严重', cls: 'danger' },
-  medium: { icon: '⚠', label: '警告', cls: 'warning' },
-  low:    { icon: 'ℹ', label: '提示', cls: 'info' },
+  high:   { icon: 'ban', label: '严重', cls: 'danger' },
+  medium: { icon: 'warning', label: '警告', cls: 'warning' },
+  low:    { icon: 'info', label: '提示', cls: 'info' },
 };
 
 // 窄屏（≤1024px）侧边栏抽屉：展开/收起 + 遮罩
@@ -111,7 +111,7 @@ async function loadUsers() {
           </select>
         </td>
         <td style="white-space:nowrap;">
-          <button class="btn btn-outline btn-sm" onclick="resetUserPwd('${escapeHtml(u.emp_id)}')">🔑 重置密码</button>
+          <button class="btn btn-outline btn-sm" onclick="resetUserPwd('${escapeHtml(u.emp_id)}')">${ico('key','ico-sm')} 重置密码</button>
           ${disabledBtn}
         </td>
       </tr>`;

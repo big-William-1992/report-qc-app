@@ -1,6 +1,6 @@
 # 星衍放射质控软件 · 科室多机部署手册
 
-> 版本：v4.4.2 | 2026-12-18
+> 版本：v4.5.0 | 2026-12-20
 > 适用：放射科 2-10 台工作站部署，支持单机浮动授权、离线更新、自动备份、集中运维
 
 ---
@@ -316,7 +316,7 @@ curl http://localhost:8500/api/v1/health
 ```json
 {
   "status": "ok",
-  "version": "4.4.2",
+  "version": "4.5.0",
   "db": {"ok": true, "path": "..."},
   "disk": {"total": "500GB", "free": "320GB", "percent": 64},
   "active_sessions": {"login_fail_count": 0},

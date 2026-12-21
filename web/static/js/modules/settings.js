@@ -201,8 +201,8 @@ function updateShortcutHints() {
   document.querySelectorAll('.tips-key[data-action]').forEach(el => {
     el.textContent = fmtShortcut(sc[el.dataset.action]);
   });
-  const run = document.getElementById('btnRunQc');
-  const runLabel = document.getElementById('btnRunQcLabel') || run;
+  // 只更新文字 span；按钮本身还有图标，不能整块覆盖
+  const runLabel = document.getElementById('btnRunQcLabel');
   if (runLabel) runLabel.textContent = '运行质控 ' + fmtShortcut(sc.run_qc);
 }
 function closeSettings() { document.getElementById('settingsModal').style.display = 'none'; }
@@ -237,8 +237,8 @@ async function saveSettings() {
     // 立即生效：主题 / 工号 / 抓屏开关
     document.documentElement.setAttribute('data-theme', payload.theme);
     localStorage.setItem('xy-theme', payload.theme);
-    const t = document.getElementById('themeToggle');
-    if (t) t.textContent = payload.theme === 'dark' ? '☀️' : '🌙';
+    // 复用 core.js 的唯一实现，避免两处各写一套
+    if (typeof _renderThemeIcon === 'function') _renderThemeIcon(payload.theme);
     const u = document.getElementById('mUser'); if (u) u.value = payload.emp_id;
     const rf = document.getElementById('ocrRefresh'); if (rf) rf.checked = payload.screen_refresh_on_ocr;
     updateShortcutHints();

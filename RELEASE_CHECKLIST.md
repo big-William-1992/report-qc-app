@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.4.2 · 更新日期：2026-12-18
+> 版本：v4.5.0 · 更新日期：2026-12-20
 > 状态：现行流程
 
 ---
@@ -28,7 +28,7 @@
 **单一事实来源**：`src/version.py`
 
 ```python
-APP_VERSION = "4.4.2"
+APP_VERSION = "4.5.0"
 ```
 
 **版本号规范**：
@@ -213,8 +213,8 @@ curl http://127.0.0.1:8000/api/v1/health
 
 ```bash
 # 1. 创建标签
-git tag -a v4.4.2 -m "Release v4.4.2"
-git push origin v4.4.2
+git tag -a v4.5.0 -m "Release v4.5.0"
+git push origin v4.5.0
 
 # 2. 创建 GitHub Release
 gh release create v4.4.2 \
@@ -276,7 +276,7 @@ curl http://127.0.0.1:8000/api/v1/version
 
 ```bash
 git tag -a v4.4.2 -m "Release v4.4.2 (2026-12-18)"
-git push origin v4.4.2
+git push origin v4.5.0
 ```
 
 ### 7.2 版本生命周期
@@ -292,6 +292,17 @@ git push origin v4.4.2
 ### 7.3 发布记录
 
 ```
+v4.5.0 - 2026-12-20
+  变更：UI 图标系统全量重构——137 处 emoji 换成 58 个自绘 SVG symbol
+        （web/static/icons/sprite.html，24×24 / 1.75 描边 / currentColor 跟随主题）
+        新增 DESIGN.md 设计系统文档（impeccable init，供后续改动遵循）
+  修复：全站对比度不达 WCAG AA（--text-muted #b2bec3 仅 1.90:1 → #5f6b71 5.49:1；
+        状态色文字新增 -text 深色变体，原色保留给背景用途；8 类违规 → 0 类）
+        数字补 tabular-nums（统计/评分/表格跳动不再左右晃）
+        ::placeholder 提到 4.5:1、补定制滚动条、状态圆点改 CSS ::before
+  变更：版本 4.4.2 → 4.5.0（UI 显著变更，按语义化版本升 MINOR）
+  测试：677 通过 / 11 跳过；实机验证四页 + 明暗双主题，132 个 use 引用 0 缺失
+
 v4.4.2 - 2026-12-18
   修复：审计日志可被保留期清理删到 1 天（改为下限 180 天，依法要求留存六个月）
         保留期清理「删了一半才报错」（天数校验移到删除之前）
