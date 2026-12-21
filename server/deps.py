@@ -190,28 +190,6 @@ def _ocr_config_path() -> str:
     """OCR 区域配置路径（统一由 paths.ocr_config_path 解析，桌面/Web 区域配置互通）。"""
     import paths
     return paths.ocr_config_path()
-_DEFAULT_SETTINGS = {
-    "emp_id": "demo01",            # 默认工号（责任到人）
-    "default_modality": "",        # 默认成像方式
-    "auto_qc_on_ocr": True,        # OCR 回填后自动跑质控
-    "auto_enqueue": True,          # 采集/RIS 拉取自动进待质控队列
-    "ocr_min_score": 0.55,         # OCR 置信度阈值
-    "screen_refresh_on_ocr": False,  # 识别前重新抓屏
-    "ocr_dynamic": True,           # 动态语义识别（整屏OCR按标题切分）
-    "ocr_silent": False,           # 静默质控：一键识别完成后不强制弹窗
-    "anonymize": False,            # 入库脱敏
-    "theme": "light",
-    # ── 可配置快捷键（Windows 风 Ctrl+ 默认；设置页可逐条重绑，持久化到 web_settings.json）──
-    # mods 取值: "ctrl" / "shift" / "alt" / "meta"；key 为 KeyboardEvent.key（大小写敏感）
-    "shortcuts": {
-        "run_qc":      {"mods": ["ctrl"], "key": "Enter"},   # 运行质控
-        "save_sample": {"mods": ["ctrl"], "key": "s"},       # 存入样本库
-        "ocr_capture": {"mods": ["ctrl", "shift"], "key": "o"},  # 识别并质控（框选OCR）
-        "toggle_theme":{"mods": ["ctrl"], "key": "t"},       # 明暗主题切换
-    },
-}
-def _settings_path() -> str:
-    return os.path.join(_appdata_dir(), "web_settings.json")
 
 
 # ── 登录频率限制（防爆破） ──────────────────────────────────────────────────

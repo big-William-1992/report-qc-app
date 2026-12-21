@@ -805,6 +805,14 @@ _DEFAULT_SETTINGS = {
     "default_modality": "",        # 默认成像方式
     "auto_qc_on_ocr": True,        # OCR 回填后自动跑质控
     "auto_enqueue": True,          # 采集/RIS 拉取自动进待质控队列
+    # 剪贴板监听（桌面壳轮询剪贴板，复制报告即自动分栏+质控+置前）。
+    # 默认关闭：该开关一旦开启，软件会读到用户复制的一切内容（含 HIS 里的病人信息），
+    # 等保检查需能说明「用户主动开启」。勾选后写入 web_settings.json，重启仍生效。
+    # 浏览器环境无原生桥，此开关无效（toggleClipWatch 会给出提示）。
+    "clip_watch": False,
+    # 复制即质控后置顶本软件窗口（默认开）。批量复制时每次都会抢 PACS 焦点，
+    # 故可在设置页关闭；关闭后结果仍回填，但需自行切窗口查看。
+    "clip_watch_focus": True,
     "ocr_min_score": 0.55,         # OCR 置信度阈值
     "screen_refresh_on_ocr": False,  # 识别前重新抓屏
     "ocr_dynamic": True,           # 动态语义识别（整屏OCR按标题切分）

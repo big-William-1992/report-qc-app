@@ -483,15 +483,27 @@ class Bridge:
     def minimize_app(self):
         Bridge._each(lambda w: w.minimize())
 
-    def setClipWatch(self, on: bool):
-        """前端设置页开关：开启后后台监听剪贴板，复制报告即自动质控。"""
+    def setClipWatch(self, on: bool, immediate: bool = True):
+        """前端设置页开关：开启后后台监听剪贴板，复制报告即自动质控。
+
+        immediate=False 用于「启动时恢复上次状态」：不处理当前剪贴板里可能
+        停了几小时的陈旧内容（否则一开机就自动质控一份旧报告），只把当前
+        内容记为已处理，之后新复制的内容才触发。用户在设置页主动开启时
+        仍是 immediate=True —— 勾上就立刻跑手上这份，符合直觉。
+        """
         global _CLIP_WATCH, _CLIP_LAST, _CLIP_COOLDOWN
+        # 读剪贴板放在锁外：Windows 下 OpenClipboard 可能与其他程序争用，
+        # 持锁期间阻塞会连带卡住 WebView 桥线程上的 getClipWatch。
+        stale = "" if (not on or immediate) else _norm_clip(_get_clipboard_text())
         with _CLIP_LOCK:
             _CLIP_WATCH = bool(on)
             if on:
-                _CLIP_LAST = ""   # 开启即刻处理当前剪贴板里已复制的内容
+                if immediate:
+                    _CLIP_LAST = ""   # 开启即刻处理当前剪贴板里已复制的内容
+                else:
+                    _CLIP_LAST = stale   # 记为已处理，跳过陈旧内容
                 _CLIP_COOLDOWN = 0.0
-                print("[剪贴板] 监听已开启（复制即质控）")
+                print("[剪贴板] 监听已开启（复制即质控）" + ("" if immediate else "·恢复上次状态，跳过已有内容"))
             else:
                 print("[剪贴板] 监听已关闭")
 
