@@ -1,5 +1,5 @@
 import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH } from "./core.js";
-import { _qcAllFindings } from "./qc.js";
+import { _qcAllFindings, _fillFromText, _qcInputsDirty } from "./qc.js";
 
 // ==================== 规则词表维护（R8 错别字 / R9 矛盾对 / 忽略词 / R10 模板） ====================
 
@@ -24,14 +24,13 @@ async function applyFindingFix(findIdx) {
   const full = [fEl.value, iEl.value].filter(Boolean).join('\n');
   if (span[1] > full.length) { toast('原文已变化，请重新运行质控', 'warn'); return; }
   const fixedText = full.slice(0, span[0]) + sug + full.slice(span[1]);
-  // 分栏回填：splitReportSections 兼容描述在前/诊断在后两种顺序
+  // 分栏回填：splitReportSections 兼容描述在前/诊断在后两种顺序。
+  // 覆盖保护沿用原状态：只要有一个框是手打内容，改完备注后仍受保护——
+  // 不能因为程序改了一个错别字就把医生的手打成果变成「可被剪贴板覆盖」。
+  // 判据复用 _qcInputsDirty（全仓一份），保守优先。
+  const keepProtection = _qcInputsDirty();
   const parts = splitReportSections(fixedText);
-  fEl.value = parts.findings;
-  iEl.value = parts.impression;
-  const fc = document.getElementById('findingsCount');
-  const ic = document.getElementById('impressionCount');
-  if (fc) fc.textContent = parts.findings.length + ' 字';
-  if (ic) ic.textContent = parts.impression.length + ' 字';
+  _fillFromText(parts.findings, parts.impression, !keepProtection);
   toast(`已应用修正：「${wrong}」→「${sug}」，正在重新质控...`, 'success');
   await runQC();
 }
@@ -55,13 +54,10 @@ async function applyAllFixes() {
       toast('没有可自动修正的错别字', 'info');
       return;
     }
+    // 覆盖保护沿用原状态，理由同 applyFindingFix：改错别字不该改变覆盖保护
+    const keepProtection = _qcInputsDirty();
     const parts = splitReportSections(fixed.fixed_text);
-    fEl.value = parts.findings;
-    iEl.value = parts.impression;
-    const fc = document.getElementById('findingsCount');
-    const ic = document.getElementById('impressionCount');
-    if (fc) fc.textContent = parts.findings.length + ' 字';
-    if (ic) ic.textContent = parts.impression.length + ' 字';
+    _fillFromText(parts.findings, parts.impression, !keepProtection);
     toast(`已自动修正 ${fixed.n_fixed} 处错别字${fixed.n_manual ? '，另有 ' + fixed.n_manual + ' 处需人工确认' : ''}，正在重新质控...`, 'success');
     await runQC();
   } catch (e) {

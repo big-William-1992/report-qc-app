@@ -493,7 +493,7 @@
       <div class="tips-row"><span>清空录入</span><span class="tips-key">Esc</span></div>
       <div class="tips-row"><span>框选OCR·一键识别</span><span class="tips-key" data-action="ocr_capture">Ctrl+Shift+O</span></div>
     </div>
-    <div class="sidebar-version"><span id="sidebarVer">v4.5.0</span> · 桌面客户端</div>
+    <div class="sidebar-version"><span id="sidebarVer">v4.5.1</span> · 桌面客户端</div>
   </div>
 </aside>
 
@@ -1361,6 +1361,7 @@
         <label class="switch-row"><input type="checkbox" id="setOcrSilent" /> <span>静默质控（一键识别后不弹窗打断，后台完成质控并入库，结果稍后查看）</span></label>
         <label class="switch-row"><input type="checkbox" id="setAnonymize" /> <span>入库时脱敏（姓名等 PHI 不落库）</span></label>
         <label class="switch-row"><input type="checkbox" id="setClipWatch" onchange="toggleClipWatch(this.checked)" /> <span>监听剪贴板（复制报告即自动分栏并质控）</span></label>
+        <label class="switch-row"><input type="checkbox" id="setClipWatchFocus" onchange="toggleClipWatchFocus(this.checked)" /> <span>复制后自动切到质控页并置前窗口（关闭则不打断当前操作，结果在后台生成）</span></label>
       </div>
 
       <div class="settings-section" style="margin-top:18px;">

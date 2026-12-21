@@ -2,12 +2,21 @@ import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, setVal, fmtShortcut, c
 import { SEV_META } from "./shell.js";
 
 // ==================== 字数统计 ====================
+// 用户一旦手动编辑（input 事件），内容就不再是「剪贴板自动分栏」的产物，
+// 必须清掉 fromClip 标记，否则后续剪贴板报告会覆盖掉用户改过的内容。
 document.getElementById('findingsText').addEventListener('input', function() {
   document.getElementById('findingsCount').textContent = this.value.length + ' 字';
+  delete this.dataset.fromClip;
 });
 document.getElementById('impressionText').addEventListener('input', function() {
   document.getElementById('impressionCount').textContent = this.value.length + ' 字';
+  delete this.dataset.fromClip;
 });
+
+// 诊断标题正则：识别报告 / 粘贴分栏 / 切分 三处共用这一份，判据永不漂。
+// 「描述+诊断」结构的判据是**标题不在行首**（m.index > 0，说明前面有描述正文），
+// 而不是文本长度——聊天里的「结论：…」标题总在开头，会被直接排除。
+const CLIP_IMP_HEADING = /(?:^|\n)\s*(?:[（(]?\d+[)）]?[.、．]?\s*)?(影像诊断|诊断印象|影像结论|诊断意见|诊断结论|结论|印象|impression|conclusion)\s*[:：]?\s*/i;
 
 // ==================== 粘贴即分栏 ====================
 // 在描述/诊断输入框粘贴时，若剪贴板是"含诊断标题的整段报告"，自动分栏填入两框并质控。
@@ -15,19 +24,14 @@ document.getElementById('impressionText').addEventListener('input', function() {
 function _pasteAutoSplit(target, pasted) {
   const t = (pasted || '').trim();
   if (!t) return false;
-  // 仅当明显是"描述+诊断"整段报告时才接管，避免打断普通粘贴
-  const impTitle = /(?:^|\n)\s*(?:[（(]?\d+[)）]?[.、．]?\s*)?(影像诊断|诊断印象|影像结论|诊断意见|诊断结论|结论|印象|impression|conclusion)\s*[:：]?\s*(?=[\s\S]*)/i;
-  const m = t.match(impTitle);
+  // 仅当明显是"描述+诊断"整段报告时才接管，避免打断普通粘贴。
+  // 判据复用 CLIP_IMP_HEADING（与 isReportLike 同一份），两处不会漂。
+  const m = t.match(CLIP_IMP_HEADING);
   if (!m || m.index <= 0) return false;
   const { findings, impression } = splitReportSections(t);
-  const other = target.id === 'findingsText' ? 'impressionText' : 'findingsText';
-  target.value = target.id === 'findingsText' ? findings : impression;
-  document.getElementById(other).value = target.id === 'findingsText' ? impression : findings;
-  // 刷新字数
-  const fc = document.getElementById('findingsCount');
-  const ic = document.getElementById('impressionCount');
-  if (fc) fc.textContent = document.getElementById('findingsText').value.length + ' 字';
-  if (ic) ic.textContent = document.getElementById('impressionText').value.length + ' 字';
+  // 无论粘到哪个框，净效果都是「描述→描述框、诊断→诊断框」，无需按 target 调换。
+  // 走 _fillFromText 统一打 fromClip 标记 + 刷字数（两份实现会漂）。
+  _fillFromText(findings, impression);
   toast('检测到整段报告，已自动分栏填位', 'success');
   setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
   return true;
@@ -458,16 +462,16 @@ function splitReportSections(text) {
   const t = (text || '').trim();
   if (!t) return { findings: '', impression: '' };
 
-  // 诊断标题（可能带序号/冒号/换行）
-  const impRe = /(?:^|\n)\s*(?:[（(]?\d+[)）]?[.、．]?\s*)?(影像诊断|诊断印象|影像结论|诊断意见|诊断结论|结论|印象|impression|conclusion)\s*[:：]?\s*(?=[\s\S]*)/i;
-  const imp = t.match(impRe);
+  // 诊断标题（可能带序号/冒号/换行）——复用文件顶部 CLIP_IMP_HEADING，
+  // 三处（识别/粘贴分栏/切分）共用一份，改一处不会漏另两处。
+  const imp = t.match(CLIP_IMP_HEADING);
   if (imp && imp.index > 0) {
     const impText = t.slice(imp.index);
     let findings = t.slice(0, imp.index).trim();
     // 去掉描述段自身的标题（保留正文）
     findings = findings.replace(/^(?:影像描述|检查所见|影像所见|所见|findings|description)\s*[:：]?\s*/i, '').trim();
     // 去掉诊断标题本身（保留诊断正文）
-    const impBody = impText.replace(impRe, '').trim();
+    const impBody = impText.replace(CLIP_IMP_HEADING, '').trim();
     return { findings, impression: impBody };
   }
   // 无诊断标题 → 整段视为描述（去掉可能的描述标题）
@@ -494,15 +498,8 @@ async function pasteAndSplit() {
       return false;
     }
     const { findings, impression } = splitReportSections(full);
-    const fEl = document.getElementById('findingsText');
-    const iEl = document.getElementById('impressionText');
-    if (fEl) fEl.value = findings;
-    if (iEl) iEl.value = impression;
-    // 直接 set value 不触发 input 事件，需手动刷新字数统计
-    const fc = document.getElementById('findingsCount');
-    const ic = document.getElementById('impressionCount');
-    if (fc) fc.textContent = findings.length + ' 字';
-    if (ic) ic.textContent = impression.length + ' 字';
+    // 直接 set value 不触发 input 事件；_fillFromText 统一打 fromClip 标记 + 刷字数
+    _fillFromText(findings, impression);
     toast('已自动分栏：影像描述 ' + findings.length + ' 字 / 影像诊断 ' + impression.length + ' 字', 'success');
     // 自动执行质控
     setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
@@ -516,38 +513,127 @@ async function pasteAndSplit() {
 // ==================== 剪贴板监听（复制即质控，桌面壳轮询推送） ====================
 // desktop_app.py 后台线程检测到剪贴板出现新文本后，经 evaluate_js 调用本函数：
 // 自动分栏填入描述/诊断 → 刷新字数 → 质控。浏览器环境（无桌面壳）不会触发。
-function onClipboardCopy(text) {
-  if (!text || !text.trim()) return;
-  const { findings, impression } = splitReportSections(text);
+//
+// 三道闸门（2026-12-21 重做，原版零过滤，复制个姓名/链接都会冲掉报告框）：
+//  1. isReportLike —— 只有看起来像放射报告才接管，复制普通文本一律忽略；
+//  2. 报告框里若有用户尚未质控的手打内容 → 不覆盖，弹提示让用户决定；
+//  3. 切换开关即时写回后端（_persistClipWatch），重启仍生效；结果按设置可自动置前。
+
+// 判断是否像放射报告：结构判据见文件顶部的 CLIP_IMP_HEADING（与粘贴分栏同一份），
+// 再加一个绝对下限挡住纯符号/碎片。
+const CLIP_REPORT_MIN_CHARS = 20;
+function isReportLike(text) {
+  const t = (text || '').trim();
+  if (t.length < CLIP_REPORT_MIN_CHARS) return false;
+  const m = t.match(CLIP_IMP_HEADING);
+  return !!m && m.index > 0;
+}
+
+// 报告框是否有用户尚未质控的手打内容（用于防覆盖）。
+// 剪贴板自动分栏填入的内容会打 fromClip 标记；带标记的框不算「手打」，
+// 未带标记且有内容 → 视为用户手打，剪贴板报告不得覆盖（闸门 2）。
+function _qcInputsDirty() {
+  const els = [document.getElementById('findingsText'),
+               document.getElementById('impressionText')];
+  for (const el of els) {
+    const v = (el && el.value || '').trim();
+    if (!v) continue;
+    // 来自剪贴板自动分栏 → 允许被下一份报告覆盖
+    if (el.dataset && el.dataset.fromClip === '1') continue;
+    // 非空且无剪贴板标记 → 用户手打，脏
+    return true;
+  }
+  return false;
+}
+
+// 程序化填入描述/结论两框 + 刷字数 + 打 fromClip 标记。
+// 全仓唯一实现：剪贴板监听、粘贴分栏、一键采纳修正（rules.js）都走这里。
+// 标记语义 =「这份内容是程序填的，可被下一份报告覆盖」；用户手动编辑即清除。
+function _fillFromText(findings, impression, fromClip = true) {
   const fEl = document.getElementById('findingsText');
   const iEl = document.getElementById('impressionText');
-  if (fEl) fEl.value = findings;
-  if (iEl) iEl.value = impression;
+  for (const [el, val] of [[fEl, findings], [iEl, impression]]) {
+    if (!el) continue;
+    el.value = val;
+    // 显式设置或清除，避免残留上一位调用者的状态
+    if (fromClip) el.dataset.fromClip = '1';
+    else delete el.dataset.fromClip;
+  }
   const fc = document.getElementById('findingsCount');
   const ic = document.getElementById('impressionCount');
-  if (fc) fc.textContent = findings.length + ' 字';
-  if (ic) ic.textContent = impression.length + ' 字';
-  toast('检测到剪贴板新报告，已分栏填入并质控', 'success');
-  // 先切到质控页再质控（runQC 依赖质控页 DOM 元素 findingListContainer 等；
-  // 否则用户停在设置/样本库等页面时元素为 null，抛 Cannot set properties of null）
-  if (document.getElementById('page-qc')) {
-    switchPage('qc', document.querySelector('.nav-cell[data-page="qc"]'));
+  if (fc) fc.textContent = (findings || '').length + ' 字';
+  if (ic) ic.textContent = (impression || '').length + ' 字';
+}
+
+function onClipboardCopy(text) {
+  if (!text || !text.trim()) return;
+  if (!isReportLike(text)) return;                 // 闸门 1：非报告文本，静默忽略
+  if (_qcInputsDirty()) {                            // 闸门 2：框里有手打内容，不覆盖
+    toast('检测到剪贴板报告，但描述/诊断框有你尚未质控的内容，未自动填入', 'warn');
+    return;
   }
+  const { findings, impression } = splitReportSections(text);
+  _fillFromText(findings, impression);
+  toast('检测到剪贴板新报告，已分栏填入并质控', 'success');
+  // 闸门 3：按设置决定是否「打断」当前操作（默认开，批量复制时可关）。
+  // 关掉时既不改页面也不抢焦点——医生还在 PACS 或设置页，结果在后台出，
+  // 稍后自己切回来看（质控页 DOM 常驻，runQC 不依赖 active 类）。
+  const focusOn = !!(APP_SETTINGS && APP_SETTINGS.clip_watch_focus !== false);
+  if (focusOn) {
+    // 切到质控页（runQC 依赖质控页里的 findingList/findingEmpty，结果也要看得见）
+    if (document.getElementById('page-qc')) {
+      switchPage('qc', document.querySelector('.nav-cell[data-page="qc"]'));
+    }
+    // 桥方法名是 show_app（下划线）——与 hide_app/minimize_app 一致；
+    // 写成驼峰 showApp 会静默失效（本仓此类事故高发，见 AGENTS.md §7）。
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.show_app) {
+      window.pywebview.api.show_app().catch(function () {});
+    }
+  }
+  // 不在这里清 fromClip 标记：清掉后下一份报告会把这些自动填入的内容当成
+  // 「用户手打」而拒绝覆盖，复制即质控就只生效一次。标记只在用户手动
+  // input 编辑时清除（见文件开头两个字数统计监听）。
   setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
 }
 
-// 设置页「监听剪贴板」开关 → 调桌面壳原生桥（浏览器环境无桥，仅提示）
+// 设置页「监听剪贴板」开关 → 调桌面壳原生桥 + 即时写回后端持久化
 function toggleClipWatch(on) {
+  const enabled = !!on;
+  const bridge = window.pywebview && window.pywebview.api;
+  if (!bridge || !bridge.setClipWatch) {
+    // 浏览器环境无原生桥：开关点了也不会生效，**不能落库**——否则存下
+    // clip_watch=true，下次在桌面版启动时会自动开启监听，等于用户从没同意过。
+    toast('仅桌面版支持剪贴板监听（浏览器无法后台读取剪贴板）', 'warn');
+    const el = document.getElementById('setClipWatch');
+    if (el) el.checked = false;      // 视觉上回弹，不让用户以为开了
+    return;
+  }
   try {
-    if (window.pywebview && window.pywebview.api && window.pywebview.api.setClipWatch) {
-      window.pywebview.api.setClipWatch(!!on).catch(function () {});
-      toast(on ? '剪贴板监听已开启（复制即质控）' : '剪贴板监听已关闭', 'success');
-    } else {
-      toast('仅桌面版支持剪贴板监听（浏览器无法后台读取剪贴板）', 'warn');
-    }
+    bridge.setClipWatch(enabled).catch(function () {});
+    toast(enabled ? '剪贴板监听已开启（复制报告即自动分栏并质控）' : '剪贴板监听已关闭', 'success');
   } catch (e) {
     toast('切换监听失败：' + (e && e.message || e), 'error');
+    return;                          // 桥调用失败也不落库，保持磁盘与运行态一致
   }
+  _persistSetting('clip_watch', enabled);
+}
+
+// 单项设置即时写回后端（勾选即生效即保存，不必再点「保存」）。
+// 注意用模块内导入的 apiFetch，不是 window.apiFetch——后者不存在（core.js 未挂 window）。
+function _persistSetting(key, value) {
+  if (APP_SETTINGS) APP_SETTINGS[key] = value;
+  apiFetch('/api/v1/settings', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ [key]: value })
+  }).catch(function () { /* 失败不阻断本次生效，下次启动回落到上次保存值 */ });
+}
+
+// 「复制后自动置前」开关：与上面的监听开关同样勾选即保存
+function toggleClipWatchFocus(on) {
+  const enabled = !!on;
+  _persistSetting('clip_watch_focus', enabled);
+  toast(enabled ? '复制后将自动切到质控页并置前窗口'
+                : '复制后不再打断当前操作（结果在后台生成）', 'success');
 }
 
 // 打开设置时同步桌面壳监听状态到开关
@@ -562,6 +648,6 @@ function syncClipWatchUI() {
   } catch (e) { /* 忽略 */ }
 }
 
-export { effectiveLaterality, splitReportSections, runQC, saveToLibrary, _qcAllFindings };
+export { effectiveLaterality, splitReportSections, runQC, saveToLibrary, _qcAllFindings, isReportLike, _fillFromText, _qcInputsDirty };
 
-Object.assign(window, { runQC, clearInput, pasteAndSplit, saveToLibrary, showQcTab, setSevFilter, toggleClipWatch, syncClipWatchUI, onClipboardCopy });
+Object.assign(window, { runQC, clearInput, pasteAndSplit, saveToLibrary, showQcTab, setSevFilter, toggleClipWatch, toggleClipWatchFocus, syncClipWatchUI, onClipboardCopy });

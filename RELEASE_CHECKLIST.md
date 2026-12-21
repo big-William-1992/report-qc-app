@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.5.0 · 更新日期：2026-12-20
+> 版本：v4.5.1 · 更新日期：2026-12-21
 > 状态：现行流程
 
 ---
@@ -28,7 +28,7 @@
 **单一事实来源**：`src/version.py`
 
 ```python
-APP_VERSION = "4.5.0"
+APP_VERSION = "4.5.1"
 ```
 
 **版本号规范**：
@@ -209,19 +209,31 @@ curl http://127.0.0.1:8000/api/v1/health
 
 ## 5. 分发阶段
 
-### 5.1 GitHub Releases
+### 5.1 GitHub Releases（自动化，勿手工发）
+
+**本仓不手工创建 Release**。合并到 `main` 即触发 `build-windows.yml`，
+其 `publish` job 自动重建固定 tag **`latest`** 的 Release：
 
 ```bash
-# 1. 创建标签
-git tag -a v4.5.0 -m "Release v4.5.0"
-git push origin v4.5.0
+# 1. 推分支 → 开 PR → CI 全绿 → 合并 main
+git push github <branch>
+gh pr create --base main --head <branch>
+gh pr checks <n> --repo big-William-1992/report-qc-app   # 等全绿
+gh pr merge <n> --merge --delete-branch
 
-# 2. 创建 GitHub Release
-gh release create v4.4.2 \
-  --title "星衍放射质控软件 v4.4.2" \
-  --notes-file CHANGELOG.md \
-  --files "dist/*.exe" "dist/*.dmg" "dist/*.tar.gz"
+# 2. 合并后自动发生（无需人工）：
+#    unit-tests / e2e → build → launch-test → publish（先删旧 latest 再重建）
+#    publish 产出：report-qc-portable.zip + ReportQcSetup.exe + latest.tar.gz
+#    以及各自的 .sha256 / .sig（客户端 fail-closed 验签，缺了自动更新会被拒）
+
+# 3. 验收（发布后核对，不是构建后）
+gh release view latest --repo big-William-1992/report-qc-app \
+  --json tagName,publishedAt,assets
 ```
+
+> ⚠️ `tag latest` 是**移动**的：每次发版都先 `gh release delete latest` 再重建。
+> 因此「版本号」以 `src/version.py::APP_VERSION` 与 CHANGELOG 为准，
+> 不以 tag 名为准。回滚见 8.2（跳号重发，不复用旧号）。
 
 ### 5.2 官网下载页
 
@@ -275,8 +287,8 @@ curl http://127.0.0.1:8000/api/v1/version
 ### 7.1 Git 标签
 
 ```bash
-git tag -a v4.4.2 -m "Release v4.4.2 (2026-12-18)"
-git push origin v4.5.0
+git tag -a v4.5.1 -m "Release v4.5.1 (2026-12-21)"
+git push github v4.5.1
 ```
 
 ### 7.2 版本生命周期
@@ -292,8 +304,19 @@ git push origin v4.5.0
 ### 7.3 发布记录
 
 ```
+v4.5.1 - 2026-12-21
+  修复：「复制即质控」形同虚设——剪贴板监听开关默认关且不持久化（_CLIP_WATCH 是
+        进程内变量，saveSettings 的 payload 里没这个键），每次重启都要重新勾选
+  修复：剪贴板监听零过滤——复制病人姓名/链接/密码都会冲掉描述与结论框并跑质控；
+        现加两道闸门：仅「描述+诊断」结构且非行首标题的报告才接管，报告框里有
+        手打未质控内容时不覆盖并提示
+  新增：复制后自动切到质控页并置前窗口（可在设置页关闭，关闭后不打断当前操作）
+  新增：监听开关与置前选项均「勾选即保存」，重启后自动恢复（启动恢复不重跑旧剪贴板内容）
+  测试：701 通过 / 11 跳过；新增 tests/test_clipboard_watch.py（15 条），
+        8 项反向验证均能变红
+
 v4.5.0 - 2026-12-20
-  变更：UI 图标系统全量重构——137 处 emoji 换成 58 个自绘 SVG symbol
+  变更：UI 图标系统全量重构——137 处 emoji 换成 63 个自绘 SVG symbol
         （web/static/icons/sprite.html，24×24 / 1.75 描边 / currentColor 跟随主题）
         新增 DESIGN.md 设计系统文档（impeccable init，供后续改动遵循）
   修复：全站对比度不达 WCAG AA（--text-muted #b2bec3 仅 1.90:1 → #5f6b71 5.49:1；
@@ -341,20 +364,19 @@ v4.3.7 - 2026-09-30
 ### 8.2 回滚流程
 
 ```bash
+# 以下以「撤回 vX.Y.Z」为例，替换成实际问题版本
+
 # 1. 撤回 GitHub Release
-gh release delete v4.4.2 --yes
+gh release delete vX.Y.Z --yes
 
-# 2. 删除标签
-git tag -d v4.4.2
-git push origin :refs/tags/v4.4.2
+# 2. 删除标签（远端真名是 github，origin 是本地镜像，推它不发布）
+git tag -d vX.Y.Z
+git push github :refs/tags/vX.Y.Z
 
-# 3. 恢复版本号
-# src/version.py: APP_VERSION = "4.3.5"
+# 3. 更新 CHANGELOG.md 标记为撤回
 
-# 4. 更新 CHANGELOG.md 标记为撤回
-
-# 5. 发布修复版本
-# APP_VERSION = "4.3.7"（跳号，不回退到 4.3.6）
+# 4. 发布修复版本：PATCH 号**往上跳**，绝不回退复用旧号
+#    src/version.py: APP_VERSION = "X.Y.(Z+1)"
 ```
 
 ### 8.3 回滚验证

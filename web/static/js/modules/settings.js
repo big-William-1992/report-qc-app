@@ -25,6 +25,14 @@ async function loadSettings(applyUI = true) {
         && APP_SETTINGS.shortcuts) {
       window.pywebview.api.applyGlobalHotkeys(APP_SETTINGS.shortcuts).catch(function () {});
     }
+    // 剪贴板监听：桌面壳的 _CLIP_WATCH 是进程内变量，默认 False，重启即丢。
+    // 必须在这里把持久化到 web_settings.json 的 clip_watch 推回桌面壳，
+    // 否则「勾选一次永久记住」不成立——每次启动都得重新勾（原实现即如此）。
+    // immediate=false：不要把开机前就躺在剪贴板里的旧报告当成新复制内容跑质控。
+    if (APP_SETTINGS.clip_watch && window.pywebview && window.pywebview.api
+        && window.pywebview.api.setClipWatch) {
+      window.pywebview.api.setClipWatch(true, false).catch(function () {});
+    }
   }
   // 无操作锁定依赖 idle_lock_min：loadSettings 是异步的，refreshUserUI 可能先跑，
   // 那一刻拿不到配置就当 0（不锁定）静默失效。设置到位后必须重新计时。
@@ -46,6 +54,8 @@ function openSettings() {
   document.getElementById('setOcrSilent').checked     = !!s.ocr_silent;
   const idle = document.getElementById('setIdleLockMin');
   if (idle) idle.value = (s.idle_lock_min ?? 10);
+  const clipFocusEl = document.getElementById('setClipWatchFocus');
+  if (clipFocusEl) clipFocusEl.checked = !!s.clip_watch_focus;
   syncClipWatchUI();           // 同步桌面壳「监听剪贴板」开关状态
   renderShortcuts();
   populateLicenseSettings();   // 填授权状态 + 机器码
@@ -215,6 +225,7 @@ async function saveSettings() {
     theme:                 document.getElementById('setTheme').value,
     auto_qc_on_ocr:        document.getElementById('setAutoQC').checked,
     auto_enqueue:          document.getElementById('setAutoEnqueue').checked,
+    clip_watch_focus:      document.getElementById('setClipWatchFocus').checked,
     screen_refresh_on_ocr: document.getElementById('setScreenRefresh').checked,
     anonymize:             document.getElementById('setAnonymize').checked,
     ocr_dynamic:           document.getElementById('setOcrDynamic').checked,
