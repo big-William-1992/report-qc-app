@@ -5,6 +5,49 @@
 
 ---
 
+## v4.5.2 (2026-12-22)
+
+> meta 陈旧污染修复 + 版本化发布 + 装机实测清单。**无数据库 schema 变更**，
+> 可直接覆盖升级。改了桌面端剪贴板回填（`qc.js`/`meta_extract.py`）、更新链路
+> （`auto_updater.py`/`update_check.py`）与发布流水线（`build-windows.yml`）。
+
+### 修复 (Fixed)
+- **剪贴板回填时 meta 陈旧污染**（本版核心，最严重）：剪贴板链路只换描述/结论两框，
+  **从不碰 meta 区**（性别/年龄/检查方式/部位/侧别/姓名）。后果双向：
+  1. meta 空时 R1(性别)/R3(评分标准)/R6(部位)/R18(部位器官漏写)/R21(部位性别) 五条
+     规则**静默退出** → 该报的没报（如乳腺漏写 BI-RADS 不报分级）。
+  2. meta 留着上一位病人的值 → 干净报告被判 3 条 high 误报（实测「男 52 岁胸部 CT
+     干净报告 + 上一位女病人 meta」→ R1-GENDER / R6-SITE / R21-GENDER-SITE）。
+  现 `onClipboardCopy`/`_pasteAutoSplit`/`pasteAndSplit` 在填框后统一调
+  `_fillMetaFromReport`：能抽到的字段同步回填，抽不到的字段**显式清空**，避免
+  meta 与正文不一致；后端抽取失败也清性别/部位；姓名只在抽到非空且当前框空时
+  填（不覆盖手填）。`clearInput` 同步清空 meta。
+- **抽取器把泛称词当姓名**：无标签兜底把「患者，男，52岁」抽成姓名『患者』。
+  现「患者/病人/受检者/就诊人/病员」并入 `_noise` 噪声表。
+
+### 变更 (Changed)
+- **版本化发布**：CI 发布从「固定 `latest` 覆盖」改为「版本 tag `vX.Y.Z`（`make_latest`）
+  + `latest` 兼容镜像」。历史 release 得以保留，医院可指定装哪版、可回退；审计能说清
+  某次交付对应哪个 commit。**镜像不能砍**——v4.5.1 及更早客户端把下载地址写死成
+  `releases/download/latest/`，砍了它们全部更新失败。`auto_updater`/`update_check`
+  的 API 查询顺序同步改为先 `releases/latest` 再 `tags/latest`，下载 URL 从 release
+  assets 解析而非写死路径。
+
+### 新增 (Added)
+- **装机实测清单** `docs/INSTALL_SMOKE_TEST.md`：CI launch-test 只证明 exe 在构建机能
+  启动；医院机器有域控/杀毒/防火墙/AppData 权限/内网限制外联等构建机覆盖不到的问题。
+  清单覆盖 SmartScreen、防火墙、360/火绒、APPDATA 写权限、域环境、内网限制外联、
+  自动更新、回退，末尾附「看起来像 bug 其实不是」对照表。
+
+### 测试 (Tests)
+- 新增 `tests/test_meta_staleness_and_release.py`（12 条）：三条回填路径都填 meta、
+  抽不到清空、后端失败清空、`clearInput` 清 meta、抽取器拒绝泛称词、workflow 版本化
+  tag、workflow 保留 latest 镜像、auto_updater 从 assets 解析、下载与校验同 URL、
+  update_check 优先 tag、update_check 读 main、装机清单覆盖已知失效模式。每条均做
+  反向验证（改回去确认测试会红）。
+
+---
+
 ## v4.5.1 (2026-12-21)
 
 > 「复制即质控」修复版。**无数据库 schema 变更**，可直接覆盖升级。

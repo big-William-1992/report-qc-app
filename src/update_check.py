@@ -10,6 +10,7 @@ update_check.py — 检查更新（GitHub Releases）
 网络请求放后台线程，失败静默，绝不阻塞启动。
 """
 import json
+import re
 import threading
 import urllib.request
 import datetime
@@ -23,8 +24,11 @@ RELEASE_API = f"https://api.github.com/repos/{_REPO}/releases/tags/latest"
 _RELEASE_API_FALLBACK = f"https://api.github.com/repos/{_REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{_REPO}/releases/latest"
 # 源码分发（BUILD_TIME 为空）时，退回比对云端 src/version.py 里的 APP_VERSION
+# ref 留空 = 仓库默认分支（main）。此前写死 ref=latest，而 latest 是**发布 tag**，
+# 它指向的 commit 可能落后于 main（刚合并还没发版的那段时间）→ 读到的版本号
+# 比真实发布版本旧，自动更新会误报「已是最新」。
 _VERSION_FILE_API = (f"https://api.github.com/repos/{_REPO}"
-                     "/contents/src/version.py?ref=latest")
+                     "/contents/src/version.py")
 
 
 def _parse_iso(s):
@@ -111,6 +115,24 @@ def check_update_sync(timeout=8):
     published = d.get("published_at", "")
     result["published_at"] = published
     local_bt = (getattr(version, "BUILD_TIME", "") or "").strip()
+
+    # 2026-12-22：发布改为版本化 tag（vX.Y.Z）。tag 本身就是最可靠的版本号，
+    # 直接比语义版本，不再依赖 BUILD_TIME 与发布时间（时间比对在
+    # 「同版本号重发」和「时钟偏差」两种情况下都会误判）。
+    # tag 不是版本号形态（老镜像 latest / latest-desktop）时才走下面的兜底。
+    tag = (d.get("tag_name") or "").strip()
+    m_ver = re.fullmatch(r"v?(\d+\.\d+\.\d+)", tag)
+    if m_ver:
+        cloud_ver = m_ver.group(1)
+        if _ver_gt(cloud_ver, version.APP_VERSION):
+            result["status"] = "update"
+            result["message"] = (f"发现新版本 v{cloud_ver}！\n"
+                                 f"你当前：v{version.APP_VERSION}\n\n"
+                                 f"建议下载并更新。")
+        else:
+            result["status"] = "latest"
+            result["message"] = f"已是最新版本（v{version.APP_VERSION}）。"
+        return result
 
     if not local_bt:
         # 源码分发：BUILD_TIME 为空，退回比对云端 APP_VERSION

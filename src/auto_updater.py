@@ -26,6 +26,7 @@ Windows 便携版无需安装即可替换，安装版（ReportQcSetup.exe）作�
 import datetime
 import json
 import os
+import re
 import sys
 import subprocess
 import threading
@@ -458,7 +459,50 @@ Log "DONE"
 '''
 
 
-def _download_url():
+# 各平台要下载的资产名（release 里挂的名字）
+_ASSET_NAME = "report-qc-portable.zip" if IS_WINDOWS else "latest.tar.gz"
+
+# 本次更新流程实际使用的下载地址。
+# 为什么要有这个模块级变量：check_for_update() 解析出**带版本号的**资产 URL，
+# 但 download() / _verify_download_sha256() / _verify_update_signature() 是三个
+# 独立入口，各自调 _download_url() 时拿不到 tag/assets。不记住就会出现
+# 「包从 v4.5.2 下，校验文件去 latest 取」——版本不一致时校验必然失败，
+# 而且报的是「校验不通过」，排查方向会被带偏。
+# 空字符串 = 尚未解析（走 _download_url 的兜底常量）。
+_RESOLVED_DOWNLOAD_URL = ""
+
+
+def _set_download_url(url: str) -> None:
+    global _RESOLVED_DOWNLOAD_URL
+    _RESOLVED_DOWNLOAD_URL = url or ""
+
+
+def _download_url(tag: str = "", assets: Optional[list] = None):
+    """解析更新包下载地址。
+
+    2026-12-22：发布改成版本化 tag（vX.Y.Z）后，写死
+    `releases/download/latest/...` 就只对老版本有效——一旦去掉 latest 镜像，
+    新客户端会 404。这里优先用 release API 返回的 assets 里
+    `browser_download_url`（GitHub 保证它指向该 tag 下的真实资产），
+    拿不到再退回按 tag 拼 URL，最后才退回旧的 `latest` 常量。
+
+    assets 结构（GitHub API）：[{"name": "report-qc-portable.zip",
+                                  "browser_download_url": "https://..."}, ...]
+    """
+    for a in (assets or []):
+        try:
+            if a.get("name") == _ASSET_NAME and a.get("browser_download_url"):
+                return a["browser_download_url"]
+        except AttributeError:
+            continue
+    if tag:
+        base = f"https://github.com/big-William-1992/report-qc-app/releases/download/{tag}"
+        return f"{base}/{_ASSET_NAME}"
+    # 无参调用（download / 两个校验函数）→ 用本次已解析的地址，保证
+    # 「下载哪个包就校验哪个包的 .sha256/.sig」，不会一个走 v4.5.2 一个走 latest。
+    if _RESOLVED_DOWNLOAD_URL:
+        return _RESOLVED_DOWNLOAD_URL
+    # 最后兜底：老路径（v4.5.1 及更早的行为），仅当从没解析过时用到
     return PORTABLE_ZIP_URL if IS_WINDOWS else TARBALL_URL
 
 
@@ -481,14 +525,16 @@ def check_for_update() -> dict:
         return result
 
     # 在线模式：查询 GitHub Releases。
-    # 两个平台的更新包都挂在 tag `latest` 上，因此按 tag 查询，
-    # 避免 `releases/latest` 被其它 Release（如 latest-desktop）抢走导致
-    # 显示的版本号与实际下载的更新包对不上；tag 不存在时退回 releases/latest。
+    # 2026-12-22 起发布改为版本化 tag（vX.Y.Z），`latest` 只是兼容老客户端的镜像。
+    # 优先查 `releases/latest`（GitHub 按 make_latest 标记返回**最新正式版**，
+    # 现在就是最新的 vX.Y.Z），再退回 tag latest 镜像。
+    # 注意顺序与 12-22 之前相反：旧顺序先查 tags/latest，会让新版本永远显示成
+    # 「latest」而非「v4.5.2」，医生看不到自己装的是哪一版。
     for api_url in (
         "https://api.github.com/repos/big-William-1992/report-qc-app"
-        "/releases/tags/latest",
-        "https://api.github.com/repos/big-William-1992/report-qc-app"
         "/releases/latest",
+        "https://api.github.com/repos/big-William-1992/report-qc-app"
+        "/releases/tags/latest",
     ):
         try:
             req = urllib.request.Request(
@@ -502,9 +548,13 @@ def check_for_update() -> dict:
             if tag:
                 result["available"] = True
                 result["source"] = "online"
-                result["version"] = tag
+                # 版本化 tag 形如 v4.5.2；老客户端拿到 "latest" 时保持原样
+                # （不能盲剥首字母——tag 可能是任何字符串）。
+                result["version"] = tag[1:] if re.fullmatch(r"v\d+\.\d+\.\d+", tag) else tag
                 result["published_at"] = published
-                result["download_url"] = _download_url()
+                url = _download_url(tag, data.get("assets"))
+                _set_download_url(url)      # 供 download()/校验函数复用同一个地址
+                result["download_url"] = url
                 break
         except Exception:
             continue  # 网络不可用 / tag 不存在，静默降级到下一来源

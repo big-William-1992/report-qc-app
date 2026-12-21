@@ -33,7 +33,13 @@ function _pasteAutoSplit(target, pasted) {
   // 走 _fillFromText 统一打 fromClip 标记 + 刷字数（两份实现会漂）。
   _fillFromText(findings, impression);
   toast('检测到整段报告，已自动分栏填位', 'success');
-  setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
+  // 与剪贴板同一条链路：先回填 meta（R1/R3/R6/R18/R21 全靠它），再跑质控。
+  // 函数是 async 但调用方是同步的 paste 事件，故用 then 串起来（同 onClipboardCopy）。
+  _fillMetaFromReport(t, findings, impression).then(function () {
+    setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
+  }).catch(function () {
+    setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
+  });
   return true;
 }
 
@@ -383,6 +389,13 @@ function clearInput() {
   document.getElementById('impressionText').value = '';
   document.getElementById('findingsCount').textContent = '0 字';
   document.getElementById('impressionCount').textContent = '0 字';
+  // 2026-12-22：连 meta 一起清。「清空」是医生换到下一位病人时的动作，
+  // 只清报告不清 meta = 下一位病人带着上一位的性别/部位去质控（R1/R6/R21 误报）。
+  // 这不是可选项：此前点「清空」后 meta 原地不动，是本轮修的那个 bug 的手动版本。
+  ['mPatient', 'mGender', 'mAge', 'mModality', 'mSite', 'mLaterality'].forEach(function(id) {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
 
   // 重置评分
   ['scoreAcc','scoreComp','scoreNorm','scoreTime'].forEach(id => {
@@ -500,6 +513,8 @@ async function pasteAndSplit() {
     const { findings, impression } = splitReportSections(full);
     // 直接 set value 不触发 input 事件；_fillFromText 统一打 fromClip 标记 + 刷字数
     _fillFromText(findings, impression);
+    // 用户主动点按钮 → 不做手打保护，但 meta 同样要回填（否则 R1/R3/R6/R18/R21 全是漏的）
+    await _fillMetaFromReport(full, findings, impression);
     toast('已自动分栏：影像描述 ' + findings.length + ' 字 / 影像诊断 ' + impression.length + ' 字', 'success');
     // 自动执行质控
     setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
@@ -565,7 +580,70 @@ function _fillFromText(findings, impression, fromClip = true) {
   if (ic) ic.textContent = (impression || '').length + ' 字';
 }
 
-function onClipboardCopy(text) {
+// ==================== 报告 → meta 输入框回填 ====================
+// 为什么需要：引擎的 R1(性别) / R3(评分标准) / R6(登记部位) / R18(部位器官漏写) /
+// R21(部位性别) 五条规则**完全依赖 meta 里的性别/部位/检查方式**，meta 空着时
+// 它们静默退出（不报错也不提示）。剪贴板只换描述/结论两框、从不碰 meta →
+// ①meta 一直是空的：乳腺报告没写 BI-RADS 不报、登记胸部却写腹部不报（漏报）；
+// ②更糟：meta 还留着上一位病人的值 → 干净报告被判出「性别矛盾/部位不符」（误报）。
+// 实测「男 52 岁胸部 CT 干净报告 + 上一位女病人的 meta」→ 3 条 high 误报。
+//
+// 字段可信度（实测 4 份真实报告）：
+//   性别 / 年龄 / 部位 / 侧别 —— 抽取准确，直接回填；抽不到就**清空**（关键：
+//     不清空 = 上一位病人的部位会留下来污染这份报告）。
+//   姓名 —— 抽取器在「患者，男，52岁」这类无标签写法上会抽出泛称词（已修）或留空，
+//     但即使修好也可能漏。故只回填**显式标签**抽出的姓名，且不覆盖用户已填的姓名。
+//   检查方式 —— 后端 _extract_modality 返回的是「乳腺/前列腺」这类**部位**（用于
+//     R3 查 BI-RADS/PI-RADS），与前端下拉框的 CT/DR/MR/XA/US 不是一回事，
+//     语义不同不能直接 setVal（会污染 R3 反而漏报）。这里只回填能从正文抽出的
+//     英文缩写（CT/MRI/DR…），抽不到保持原值不动。
+const _META_MODALITY_RE = /\b(CT|MRI|MR|DR|CR|DSA|XA|US|PET)\b/i;
+const _META_MODALITY_MAP = { 'MRI': 'MR', 'CR': 'DR' };
+
+async function _fillMetaFromReport(text, findings, impression) {
+  // 前端能自己可靠抽出的只有检查方式缩写（英文，不会与中文部位混淆）
+  const mm = (text || '').match(_META_MODALITY_RE);
+  if (mm) {
+    const v = _META_MODALITY_MAP[mm[1].toUpperCase()] || mm[1].toUpperCase();
+    const el = document.getElementById('mModality');
+    if (el) el.value = v;
+  }
+
+  // 其余走后端唯一实现（与 OCR 回填共用 /api/v1/ocr/meta → engine.extract_meta_full）
+  let meta = null;
+  try {
+    const r = await apiFetch('/api/v1/ocr/meta', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      // basic 传整段：报告头（姓名/性别/年龄）通常在开头，与 OCR 三区语义一致
+      body: JSON.stringify({ basic: text || '', findings: findings || '', impression: impression || '' })
+    });
+    const d = await r.json();
+    if (d && d.ok && d.data && d.data.meta) meta = d.data.meta;
+  } catch (e) { meta = null; }   // 抽取失败不阻断质控：meta 保持原样，runQC 照常跑
+
+  const setOrClear = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.value = v || '';      // 抽不到就清空——见文件头「字段可信度」
+  };
+  if (meta) {
+    // 姓名：只在后端抽到非空、且当前框是空的时候填。用户手填的姓名优先级更高
+    // （抽取器对『患者，张三，男』这类无标签写法仍可能漏抽，但那是漏不是错）。
+    const pEl = document.getElementById('mPatient');
+    if (pEl && !pEl.value.trim() && meta.patient) pEl.value = meta.patient;
+    setOrClear('mGender', meta.gender);
+    setOrClear('mAge', meta.age);
+    setOrClear('mSite', meta.applied_site);
+    setOrClear('mLaterality', meta.laterality);
+  } else {
+    // 后端抽取失败时，至少要清掉上一位病人的性别/部位/侧别——留着比空着更危险
+    setOrClear('mGender', '');
+    setOrClear('mAge', '');
+    setOrClear('mSite', '');
+    setOrClear('mLaterality', '');
+  }
+}
+
+async function onClipboardCopy(text) {
   if (!text || !text.trim()) return;
   if (!isReportLike(text)) return;                 // 闸门 1：非报告文本，静默忽略
   if (_qcInputsDirty()) {                            // 闸门 2：框里有手打内容，不覆盖
@@ -573,7 +651,12 @@ function onClipboardCopy(text) {
     return;
   }
   const { findings, impression } = splitReportSections(text);
+  // 填框与 meta 回填都做完才跑质控——**只跑一次**。
+  // 早先想过「先跑一次再用新 meta 重跑」，但 runQC 有 _qcRunning 防重入标志，
+  // 第二次会被直接拦下，用户看到的反而是 meta 还空着时的漏报结果。
+  // 本地 127.0.0.1 往返 + 0.5ms 抽取，延迟在 50ms 内，感知不到。
   _fillFromText(findings, impression);
+  await _fillMetaFromReport(text, findings, impression);   // 失败内部吞掉，不阻断
   toast('检测到剪贴板新报告，已分栏填入并质控', 'success');
   // 闸门 3：按设置决定是否「打断」当前操作（默认开，批量复制时可关）。
   // 关掉时既不改页面也不抢焦点——医生还在 PACS 或设置页，结果在后台出，
