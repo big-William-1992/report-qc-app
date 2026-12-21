@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.5.1 · 更新日期：2026-12-21
+> 版本：v4.5.2 · 更新日期：2026-12-22
 > 状态：现行流程
 
 ---
@@ -28,7 +28,7 @@
 **单一事实来源**：`src/version.py`
 
 ```python
-APP_VERSION = "4.5.1"
+APP_VERSION = "4.5.2"
 ```
 
 **版本号规范**：
@@ -287,8 +287,8 @@ curl http://127.0.0.1:8000/api/v1/version
 ### 7.1 Git 标签
 
 ```bash
-git tag -a v4.5.1 -m "Release v4.5.1 (2026-12-21)"
-git push github v4.5.1
+git tag -a v4.5.2 -m "Release v4.5.2 (2026-12-22)"
+git push github v4.5.2
 ```
 
 ### 7.2 版本生命周期
@@ -304,6 +304,21 @@ git push github v4.5.1
 ### 7.3 发布记录
 
 ```
+v4.5.2 - 2026-12-22
+  修复：剪贴板回填时 meta 陈旧污染——剪贴板只换描述/结论、从不碰 meta，导致
+        meta 空时 R1/R3/R6/R18/R21 五条规则静默退出（该报的没报），或 meta 留
+        上一位病人值时干净报告被判 3 条 high 误报；现回填正文时同步回填 meta，
+        抽不到的字段显式清空
+  修复：抽取器把泛称词当姓名（「患者，男，52岁」→ 姓名『患者』），「患者/病人/
+        受检者/就诊人/病员」并入噪声表
+  变更：CI 发布从固定 latest 覆盖改为版本 tag vX.Y.Z（make_latest）+ latest 兼容镜像
+        （镜像不能砍，v4.5.1 及更早客户端写死了 releases/download/latest/）；
+        更新链路 API 查询改为先 releases/latest 再 tags/latest，下载 URL 从 assets 解析
+  新增：装机实测清单 docs/INSTALL_SMOKE_TEST.md（SmartScreen/防火墙/杀软/AppData/
+        域环境/内网限制外联/自动更新/回退 + 「看起来像 bug 其实不是」对照表）
+  测试：715 通过 / 11 跳过；新增 tests/test_meta_staleness_and_release.py（12 条），
+        6 项反向验证均能变红
+
 v4.5.1 - 2026-12-21
   修复：「复制即质控」形同虚设——剪贴板监听开关默认关且不持久化（_CLIP_WATCH 是
         进程内变量，saveSettings 的 payload 里没这个键），每次重启都要重新勾选

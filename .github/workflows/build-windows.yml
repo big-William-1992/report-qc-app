@@ -661,12 +661,37 @@ jobs:
             shasum -a 256 latest.tar.gz > latest.tar.gz.sha256
           fi
 
-      # ---- 自动发布 latest Release（固定链接，公开仓库任何人可下载，永久不过期）----
-      - name: Delete old latest release
+      # ---- 版本化发布（2026-12-22）----
+      # 此前只有一个**移动**的 tag `latest`：每次发布先删再建，于是
+      #   ① Releases 页面永远只有一条，没有版本历史；
+      #   ② 医院没法「给我装 4.5.0 那版」——出了问题无版本可回退；
+      #   ③ 审计时无法证明某个 commit 对应哪次交付。
+      # 现在：正式发布挂版本化 tag `vX.Y.Z`（并标记为 GitHub 的 latest release，
+      # 这样 Releases 页仍默认展示最新），同时**镜像一份到 `latest`**。
+      # 镜像不是冗余：v4.5.1 及更早的客户端把下载地址写死成
+      # `releases/download/latest/...`，砍掉 `latest` 就等于一次性断掉所有已装客户的
+      # 自动更新。等装机基数升上来后可以去掉镜像（客户端已改为按资产名解析 URL）。
+      - name: Resolve release version
+        shell: bash
+        run: |
+          # 唯一事实来源是 src/version.py（tests/test_repo_hygiene.py 也以它为准）
+          VER=$(grep -oE 'APP_VERSION *= *"[0-9]+\.[0-9]+\.[0-9]+"' repo/src/version.py \
+                | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          [ -n "$VER" ] || { echo "::error::无法从 src/version.py 解析 APP_VERSION"; exit 1; }
+          echo "RELEASE_VER=$VER" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=v$VER" >> "$GITHUB_ENV"
+          echo "本次发布版本：v$VER"
+
+      - name: Delete old releases (same version + moving latest)
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # 同一版本号重跑（CI 重试）→ 先删同名 release，否则上传会因资产重名失败。
+          # 已发布的不同版本号**不动**——那正是版本化发布要保留的历史。
+          gh release delete "$RELEASE_TAG" --yes --repo ${{ github.repository }} || true
+          git -C repo push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ":refs/tags/$RELEASE_TAG" || true
+          # latest 是移动别名，每次发布都要重建
           gh release delete latest --yes --repo ${{ github.repository }} || true
           git -C repo push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" :refs/tags/latest || true
 
@@ -687,7 +712,8 @@ jobs:
         shell: bash
         run: |
           {
-            echo "医学影像报告质控软件 Windows 版（每次推代码自动构建，发布前已通过 exe 启动端到端测试）。"
+            echo "**版本 v${RELEASE_VER}**（每次推代码自动构建，发布前已通过 exe 启动端到端测试）。"
+            echo ""
             echo "- 绿色版：解压 report-qc-portable.zip，双击「报告质控软件.exe」即可运行（无需安装）"
             if ls installer/*.exe 1>/dev/null 2>&1; then
               echo "- 安装版：下载 installer 里的 exe，双击「下一步」安装，自动建桌面快捷方式"
@@ -734,13 +760,34 @@ jobs:
           fi
           echo "RELEASE_FILES=${RELEASE_FILES}${extra}" >> "$GITHUB_ENV"
 
-      - name: Publish latest Release
+      # ---- 正式发布：版本化 tag，并标记为 GitHub 的 latest release ----
+      # make_latest: true 让 Releases 页面仍默认展示这一条（等价于原来的效果），
+      # 但版本历史得以保留：v4.5.1 会一直挂在 Releases 里，医院可指定装哪版。
+      - name: Publish versioned Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: 报告质控软件 v${{ env.RELEASE_VER }}
+          files: ${{ env.RELEASE_FILES }}
+          body_path: RELEASE_BODY.md
+          make_latest: true
+          # tag 由下面这步显式推到 main 的 HEAD；这里是同一个 commit。
+          target_commitish: ${{ github.sha }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # ---- 兼容镜像：`latest` 是 v4.5.1 及更早客户端的下载地址 ----
+      # 老客户端把 URL 写死成 releases/download/latest/<asset>，不重建这个 tag
+      # 就等于断掉所有已装机器的自动更新。资产是同一批文件，只是再挂一份。
+      - name: Mirror to moving `latest` tag (legacy clients)
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
-          name: 报告质控软件（最新版）
+          name: 报告质控软件（最新版 v${{ env.RELEASE_VER }}）
           files: ${{ env.RELEASE_FILES }}
           body_path: RELEASE_BODY.md
+          make_latest: false      # 上面那条才是「最新」，这条只是别名
+          target_commitish: ${{ github.sha }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
