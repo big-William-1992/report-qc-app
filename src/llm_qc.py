@@ -44,7 +44,12 @@ ALLOWED_LLM_ERROR_TYPES: frozenset = frozenset({
     # 定性与处置/随访
     "R24-ADVICE", "R25-TEMPORAL", "R16-FOLLOWUP",
     # 术语/错别字
-    "R8-TYPO", "R19-HOMOPHONE", "R23-TRADITIONAL", "R19-WHITELIST",
+    # 2026-12-22：R19-WHITELIST 已从出口白名单移除。该码是旧栈「不在医学词组白名单
+    # 就标记」的产物，真实审核数据里 380 条命中中 348 条被医生判为误报（误报率 91.6%，
+    # 见 data/feedback/reviewed.json），典型误报是把正常句子的滑窗碎片（「见明显肿」
+    # 「肝右叶小」「中线结构」）当成录入错误。旧确定性实现已随死代码删除
+    # （tests/test_r19_sensitivity.py 有记），此处同步移除，避免 LLM 通路重新产出它。
+    "R8-TYPO", "R19-HOMOPHONE", "R23-TRADITIONAL",
     # 模板与要素
     "R10-TEMPLATE", "R11-ABNORMAL", "R20-TEMPLATE",
     # 危急值提示（R26 产出的规则号，2026-12 补登）
