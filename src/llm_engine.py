@@ -93,7 +93,6 @@ R16-FOLLOWUP 随访缺失 — 阳性发现未给出随访/复查建议
 R17-PERREGION 逐部位比对 — 报告未覆盖所有相关解剖区域
 R18-COVERAGE 结构不完整 — 报告整体结构不完整（缺段落）
 R19-HOMOPHONE 同音错字 — 读音相近的错别字（如"部明显"→"不明显"）
-R19-WHITELIST 非标准词组 — 不在医学词表中的可疑片段
 R20-TEMPLATE 模板不规范 — 报告模板格式不规范
 R21-GENDER 性别相关部位 — 性别不相关的解剖部位出现在报告中
 R22-SIZE 病灶大小缺失 — 描述病灶但未给出具体大小
@@ -237,7 +236,9 @@ def _parse_findings(raw: str) -> Optional[List[Finding]]:
         "R11-GENDER", "R12-SENTENCE", "R14-COUNT", "R14-NATURE",
         "R14-NORMAL", "R14-SIDE", "R15-NORMAL", "R15-PRESENCE",
         "R15-SIDE", "R16-FOLLOWUP", "R17-PERREGION", "R18-COVERAGE",
-        "R19-HOMOPHONE", "R19-WHITELIST", "R20-TEMPLATE",
+        # 2026-12-22：R19-WHITELIST 已移除（真实审核误报率 91.6%，旧栈实现已删除；
+        # 详见 src/llm_qc.py ALLOWED_LLM_ERROR_TYPES 注释）。LLM 若仍吐出该码会被丢弃。
+        "R19-HOMOPHONE", "R20-TEMPLATE",
         "R21-GENDER", "R22-SIZE", "R22-UNIT",
     }
     ALLOWED_ERROR_TYPES = {"矛盾", "漏写", "误写", "错误", "不规范", "随访",

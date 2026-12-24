@@ -148,17 +148,30 @@ class TypoRulesMixin:
                 if seg[:k] in _hf_set or seg[k:] in _hf_set:
                     return True
             return False
-        # P0 上下文消歧：疑似错字片段若被某个更长的白名单词组完全包含
-        # （如「未见明显异常」覆盖切出的「见明」），视为合法组合，豁免。
-        def _inside_covered(s, e, cov):
-            if not cov:
-                return False
-            import bisect
-            idx = bisect.bisect_right([c[0] for c in cov], s) - 1
-            if idx < 0:
-                return False
-            ms, me = cov[idx]
-            return ms <= s and e <= me
+        # P0 上下文消歧（2026-12-23 升级为「窗口被白名单词部分重叠即豁免」）：
+        # 旧逻辑只豁免「完全包含在白名单词内」的窗口，但切词伪影更常见的是
+        # **部分重叠**——一个残留字 + 白名单词的头部/尾部。实测真实审核数据里
+        # 380 条 R19 命中、348 条被医生判误报，典型就是这类伪影
+        # （data/feedback/reviewed.json）：
+        #   『双侧脑实质』切出『侧脑实』（『脑实质』伸出窗口右边界）→ 近音命中『侧脑室』
+        #   『左肾见一占位灶』切出『位灶』（『占位』伸出窗口左边界）→ 命中『胃灶』类
+        # 判据必须是「部分重叠」而非「有任何交集」：白名单词被窗口**完整包含**
+        # 时说明它只是相邻上下文，窗口剩下的字仍可疑——『右下肺炎证』的窗口
+        # 完整含『肺炎』，但『证』是真错字（应为炎症），仍要报。
+        # 真错字窗口与白名单词零交集（『膜玻璃』/『王动脉』整段不含白名单词），照常检出。
+        # 长度 < 2 的白名单词（肺/肝/胃/约）不参与：覆盖太宽，会把「肺文理」一并豁免。
+        _pos_words = [[] for _ in range(len(norm_text))]
+        for _ms, _me in covered:
+            if _me - _ms >= 2:
+                for _k in range(_ms, _me):
+                    _pos_words[_k].append((_ms, _me))
+        def _cut_by_word_boundary(s, e):
+            """窗口与某个 ≥2 字白名单词部分重叠（词伸出窗口外）→ 切词伪影。"""
+            for _k in range(s, e):
+                for _ms, _me in _pos_words[_k]:
+                    if _ms < s or _me > e:   # 词未被窗口完整包含
+                        return True
+            return False
         cjk = re.compile(r"[\u4e00-\u9fff]+")
         for m in cjk.finditer(norm_text):
             s0 = m.start()
@@ -190,10 +203,9 @@ class TypoRulesMixin:
                 if best_hit:
                     seg, s, e, best, cat, _kind = best_hit
                     if not _in_covered(s, e):
-                        # P0 上下文消歧：命中疑似错字但位于更长白名单词组
-                        # 内部（如「未见明显异常」切出「见明」）→ 豁免，
-                        # 消除『切词切出伪词』的误报。
-                        if _inside_covered(s, e, covered):
+                        # P0 上下文消歧：窗口与白名单词部分重叠 → 切词伪影，豁免。
+                        # 见上方 _cut_by_word_boundary 注释（2026-12-23）。
+                        if _cut_by_word_boundary(s, e):
                             continue
                         # 安全词抑制（2026-08-22）：exact（同音）命中且片段本身是常见合法词
                         # （如『印象』『姐姐』等与医学词同音的常见中文词），判定为正常用词而非
