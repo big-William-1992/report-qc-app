@@ -46,6 +46,12 @@ font-family: -apple-system, "system-ui", "SF Pro Display",
 | 渐变起 | `--panel-grad-from` | `#ecfdf5` | 质控发现面板渐变起点（淡青绿） |
 | 渐变止 | `--panel-grad-to` | `#f0f9ff` | 渐变终点（淡青蓝） |
 | 渐变边 | `--panel-border` | `#d1fae5` | |
+| 玻璃底 | `--glass-bg` | `rgba(255,255,255,0.62)` | 2026-12-27 磨玻璃卡片半透明白（暗色 `rgba(22,27,38,0.62)`） |
+| 玻璃底·强 | `--glass-bg-strong` | `rgba(255,255,255,0.82)` | 顶栏等需要更强不透明度的玻璃（暗色 0.84） |
+| 玻璃边 | `--glass-border` / `--glass-border-soft` | 白 0.75 / 石板 0.55 | 磨玻璃高光描边 |
+| 柔光色斑 | `--aura-1/2/3` | 蓝/绿/橙低 alpha | `body::before` 铺的三团 radial-gradient，给玻璃透出氛围色 |
+
+> **磨玻璃层（2026-12-27）**：`.card` / `.score-item` / `.qc-gradient-panel` / `.topbar` 统一走 `backdrop-filter: blur(18px) saturate(1.4)` + 半透明底 + 高光描边。层次来自 `body::before` 的固定色斑（`z-index:-1; pointer-events:none`），玻璃卡片背后才有「东西」可透。**注意**：`backdrop-filter` 与 `background-attachment:fixed` 是真实的重绘成本，已在实机验证 ~49fps、DOM 变更全量回流 3.5ms，无回归；若未来在低端机出现卡顿，优先降 `--glass-blur` 而非拆玻璃。
 
 **语义不变原则**：修对比度时，状态色（绿=通过/橙=警告/红=严重/蓝=主）语义不动，只把文字端加深到过 WCAG AA 4.5:1。
 
@@ -58,7 +64,7 @@ font-family: -apple-system, "system-ui", "SF Pro Display",
 
 ### 4. 标志性动作（Signature move）
 
-本套界面的身份由三件东西共同承担（2026-12-26 Revanto 风格重构后）：
+本套界面的身份由四件东西共同承担（2026-12-26 Revanto 风格重构 + 2026-12-27 磨玻璃/触感增强）：
 
 1. **彩色左侧导航栏**（`--sidebar-bg: #1a1d2e` 深蓝黑 + `--sidebar-active: #2d6cdf` 高亮）。
    它不是「灰屏 + 一个强调色」的通用 SaaS 默认，而是一块真正被赋予了颜色的 shell。
@@ -71,6 +77,11 @@ font-family: -apple-system, "system-ui", "SF Pro Display",
    用 `body.on-qc-page` 类切换，**不要用 `body:has()`**——挂在 body 上会让每次 DOM 变更
    触发全文档样式重算，实测直接卡死渲染）；四维评分是横排指标卡（大号 `tabular-nums` 数字
    + `/ 100` 小字）；质控发现承载在青绿渐变面板 `.qc-gradient-panel` 里。
+4. **磨玻璃外壳 + 点击抖动**（2026-12-27）：所有卡片/指标卡/渐变面板/顶栏都是
+   `backdrop-filter` 磨砂玻璃，透出 `body::before` 的柔光色斑；可交互控件（按钮/导航格/
+   胶囊按钮/标签/筛选/卡片操作）在 `pointerdown` 时横向抖一下（`uiJitter`，±1.5px / 240ms），
+   给出「实体按键被按下」的触感。抖动由 `motion.js` 单一委托监听统一驱动，**不要**在
+   `onclick` 里逐处手写；遵循 `prefers-reduced-motion`（用户关动画时不抖）。
 
 ## 图标系统（v4.5.0 已落地）
 

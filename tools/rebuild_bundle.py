@@ -47,6 +47,7 @@ MODULE_ORDER = [
     "ris",
     "feedback",
     "auth",
+    "motion",
 ]
 
 IMPORT_RE = re.compile(r"^\s*import\s")

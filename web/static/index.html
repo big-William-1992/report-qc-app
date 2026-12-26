@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>星衍AI放射质控</title>
-  <link rel="stylesheet" href="css/style.css?v=20261226" />
+  <link rel="stylesheet" href="css/style.css?v=20261228" />
 </head>
 <!-- on-qc-page：默认页即质控页，顶栏标题让位给内容区 hero 大标题（shell.switchPage 维护） -->
 <body class="on-qc-page">
@@ -622,6 +622,21 @@
       <!-- 双栏：输入 + 结果 -->
       <div class="qc-layout">
         <div class="qc-input-col">
+          <!-- 操作按钮胶囊（Revanto 式近黑药丸）—— 置于输入区顶部首屏可见 -->
+          <div class="tool-capsule" role="toolbar" aria-label="质控操作">
+            <button class="cap-btn cap-primary" id="btnRunQc" onclick="runQC()" title="运行质控 (Ctrl+Enter)"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg><span id="btnRunQcLabel">运行质控</span></button>
+            <button class="cap-btn" onclick="clearInput()" title="清空当前文本与元数据"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg> 清空</button>
+            <button class="cap-btn" onclick="pasteAndSplit()" title="一次复制报告全文（含描述+诊断），自动按标题分栏填入并立即质控"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg> 粘贴全文</button>
+            <span class="cap-sep" aria-hidden="true"></span>
+            <button class="cap-btn" onclick="applyAllFixes()" title="自动修正所有确定性错别字（R8/R19），并重新质控"><svg class="ico" aria-hidden="true"><use href="#i-wand"/></svg> 采纳修正</button>
+            <button class="cap-btn" onclick="saveToLibrary()" title="把当前报告存入样本库"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg> 入库</button>
+            <button class="cap-btn" onclick="exportQcReport()" title="把当前质控结果导出为质控报告单（Word/PDF）"><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg> 导出</button>
+            <span class="cap-sep" aria-hidden="true"></span>
+            <button class="cap-btn" onclick="openOcrModal()" title="框选识别（Ctrl+Shift+O）"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg> 框选设置</button>
+            <button class="cap-btn" onclick="ocrOneClick()" title="用已保存的框位一键抓屏识别并质控"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg> 一键识别</button>
+            <button class="cap-btn" onclick="enqueueCurrent('手动')" title="加入待质控队列"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> 加入队列</button>
+          </div>
+
           <!-- 影像描述 -->
           <div class="card textarea-card">
             <div class="card-body">
@@ -644,21 +659,6 @@
               <textarea class="qc-textarea" id="impressionText"
                 placeholder="粘贴或输入影像结论/诊断印象...&#10;&#10;例：右肺上叶炎性病变可能，请结合临床。" style="min-height:120px;"></textarea>
             </div>
-          </div>
-
-          <!-- 操作按钮胶囊（Revanto 式近黑药丸） -->
-          <div class="tool-capsule" role="toolbar" aria-label="质控操作">
-            <button class="cap-btn cap-primary" id="btnRunQc" onclick="runQC()" title="运行质控 (Ctrl+Enter)"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg><span id="btnRunQcLabel">运行质控</span></button>
-            <button class="cap-btn" onclick="clearInput()" title="清空当前文本与元数据"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg> 清空</button>
-            <button class="cap-btn" onclick="pasteAndSplit()" title="一次复制报告全文（含描述+诊断），自动按标题分栏填入并立即质控"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg> 粘贴全文</button>
-            <span class="cap-sep" aria-hidden="true"></span>
-            <button class="cap-btn" onclick="applyAllFixes()" title="自动修正所有确定性错别字（R8/R19），并重新质控"><svg class="ico" aria-hidden="true"><use href="#i-wand"/></svg> 采纳修正</button>
-            <button class="cap-btn" onclick="saveToLibrary()" title="把当前报告存入样本库"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg> 入库</button>
-            <button class="cap-btn" onclick="exportQcReport()" title="把当前质控结果导出为质控报告单（Word/PDF）"><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg> 导出</button>
-            <span class="cap-sep" aria-hidden="true"></span>
-            <button class="cap-btn" onclick="openOcrModal()" title="框选识别（Ctrl+Shift+O）"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg> 框选设置</button>
-            <button class="cap-btn" onclick="ocrOneClick()" title="用已保存的框位一键抓屏识别并质控"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg> 一键识别</button>
-            <button class="cap-btn" onclick="enqueueCurrent('手动')" title="加入待质控队列"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> 加入队列</button>
           </div>
         </div>
 

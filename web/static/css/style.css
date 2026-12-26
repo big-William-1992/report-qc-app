@@ -79,6 +79,25 @@
   --panel-grad-from: #ecfdf5;    /* 淡青绿 */
   --panel-grad-to: #f0f9ff;      /* 淡青蓝 */
   --panel-border: #d1fae5;       /* 淡青绿边 */
+
+  /* ============================================
+     2026-12-27 磨玻璃（glassmorphism）层
+     ============================================
+     参考稿：深色背景 + 磨砂玻璃卡片，卡片本身半透明白/暗 + backdrop-blur，
+     边缘一圈高光描边。在浅色页面上靠 body 的柔光色斑提供「背后有东西」的层次，
+     玻璃卡片才能透出氛围色。所有值都带 rgba 的 alpha，暗色主题单独覆盖。
+     */
+  --glass-bg: rgba(255, 255, 255, 0.62);
+  --glass-bg-strong: rgba(255, 255, 255, 0.82);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-border-soft: rgba(203, 213, 225, 0.55);
+  --glass-blur: 18px;
+  --glass-shadow: 0 8px 32px -12px rgba(15, 23, 42, 0.18);
+
+  /* 背景柔光色斑（body::before 用 radial-gradient 铺，给玻璃透出氛围色） */
+  --aura-1: rgba(45, 108, 223, 0.16);   /* 品牌蓝 */
+  --aura-2: rgba(31, 169, 113, 0.14);   /* 医疗绿 */
+  --aura-3: rgba(232, 148, 26, 0.10);   /* 暖橙 */
 }
 
 /* ---------- 暗色主题（内容区；侧边栏恒为暗色，不随模式变化） ---------- */
@@ -114,6 +133,16 @@
   --panel-grad-from: #0d1f1a;
   --panel-grad-to: #0d1a26;
   --panel-border: #1f3a30;
+
+  /* 磨玻璃：暗色下用低 alpha 的深底 + 浅描边，blur 不变 */
+  --glass-bg: rgba(22, 27, 38, 0.62);
+  --glass-bg-strong: rgba(22, 27, 38, 0.84);
+  --glass-border: rgba(120, 140, 170, 0.18);
+  --glass-border-soft: rgba(120, 140, 170, 0.12);
+  --glass-shadow: 0 8px 32px -12px rgba(0, 0, 0, 0.55);
+  --aura-1: rgba(88, 166, 255, 0.16);
+  --aura-2: rgba(63, 185, 80, 0.12);
+  --aura-3: rgba(210, 153, 34, 0.10);
 }
 
 /* ---------- Reset & Base ---------- */
@@ -133,6 +162,23 @@ body {
   display: flex;
   min-height: 100vh;
   overflow-x: hidden;
+  position: relative;
+}
+
+/* 背景柔光色斑：固定的三团 radial-gradient，给磨玻璃卡片透出氛围色。
+   fixed 定位 + z-index:-1，不参与滚动重绘、不挡内容、不触发 :has() 全文档重算。
+   pointer-events:none 保证永不吃点击。 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(42vw 42vw at 8% 4%, var(--aura-1), transparent 62%),
+    radial-gradient(38vw 38vw at 96% 12%, var(--aura-2), transparent 60%),
+    radial-gradient(46vw 46vw at 70% 96%, var(--aura-3), transparent 62%);
+  background-attachment: fixed;
 }
 
 a { color: var(--primary); text-decoration: none; }
@@ -384,8 +430,11 @@ input, select, textarea {
 /* 顶部 header */
 .topbar {
   height: var(--header-height);
-  background: var(--header-bg);
-  border-bottom: 1px solid var(--header-border);
+  /* 磨玻璃顶栏：半透明 + blur，滚到内容上方时能透出下方卡片的颜色 */
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border-bottom: 1px solid var(--glass-border-soft);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -488,6 +537,9 @@ body.on-qc-page .topbar-heading { display: none; }
   max-width: 100%;
   flex-wrap: wrap;
   row-gap: 4px;
+  /* 作为 flex 列的子项时不要被拉伸到整行宽——药丸按内容宽度收缩 */
+  align-self: flex-start;
+  width: fit-content;
 }
 
 .tool-capsule .cap-btn {
@@ -612,16 +664,39 @@ body.on-qc-page .topbar-heading { display: none; }
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ---------- 卡片系统 ---------- */
-.card {
-  background: var(--card-bg);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  border: 1px solid var(--border-color);
-  overflow: hidden;
-  transition: box-shadow 0.2s;
+/* ---------- 点击抖动（jitter） ----------
+   motion.js 在 pointerdown 时给可交互控件加 .is-jittering，播完由 animationend 移除。
+   振幅 1.5px、时长 240ms——够「手感」，又不至于晃眼或影响文字定位。
+   只动 transform，不碰 opacity，避免和组件自身的 transition 抢属性。 */
+@keyframes uiJitter {
+  0%   { transform: translateX(0); }
+  20%  { transform: translateX(-1.5px); }
+  40%  { transform: translateX(1.5px); }
+  60%  { transform: translateX(-1px); }
+  80%  { transform: translateX(1px); }
+  100% { transform: translateX(0); }
 }
-.card:hover { box-shadow: var(--shadow-md); }
+.is-jittering { animation: uiJitter 240ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+
+/* 尊重系统「减少动态效果」：不抖、不做过渡位移 */
+@media (prefers-reduced-motion: reduce) {
+  .is-jittering { animation: none; }
+  .page.active { animation: none; }
+  .card, .score-item, .qc-gradient-panel { transition: none; }
+}
+
+/* ---------- 卡片系统（磨玻璃） ---------- */
+.card {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border-radius: var(--radius-md);
+  box-shadow: var(--glass-shadow);
+  border: 1px solid var(--glass-border-soft);
+  overflow: hidden;
+  transition: box-shadow 0.2s, border-color 0.2s, transform 0.2s;
+}
+.card:hover { box-shadow: var(--shadow-md); border-color: var(--glass-border); }
 
 .card-header {
   padding: 16px 20px;
@@ -862,18 +937,22 @@ textarea.qc-textarea:focus {
   gap: 12px;
 }
 .score-item {
-  background: var(--card-bg);
-  border: 1px solid var(--border-color);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: 1px solid var(--glass-border-soft);
   border-radius: var(--radius-md);
+  box-shadow: var(--glass-shadow);
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  transition: border-color 0.2s, transform 0.2s;
+  transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
 }
 .score-item:hover {
-  border-color: color-mix(in srgb, var(--primary) 35%, var(--border-color));
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--glass-border-soft));
   transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
 }
 .score-item .score-label {
   font-size: 11.5px;
@@ -928,11 +1007,16 @@ textarea.qc-textarea:focus {
 /* 承载质控发现列表的正文容器：淡青绿→淡青蓝渐变，圆角更大，边为淡青绿。
    仅承载正文，不再套白卡——卡片套卡片是反模式。 */
 .qc-gradient-panel {
+  /* 磨玻璃：淡青绿→淡青蓝渐变叠在半透明底上，透出背后的柔光色斑，
+     再 blur 一次形成「彩色磨砂」质感（参考稿的核心观感）。 */
   background: linear-gradient(135deg,
-    var(--panel-grad-from) 0%,
-    var(--panel-grad-to) 100%);
-  border: 1px solid var(--panel-border);
+    color-mix(in srgb, var(--panel-grad-from) 78%, transparent) 0%,
+    color-mix(in srgb, var(--panel-grad-to) 78%, transparent) 100%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--glass-shadow);
   padding: 4px 0;
   overflow: hidden;
 }
@@ -952,6 +1036,16 @@ textarea.qc-textarea:focus {
 .qc-gradient-panel .card-header .qctab,
 .qc-gradient-panel .card-header .sev-filter,
 .qc-gradient-panel .card-header .card-header-action { white-space: nowrap; flex-shrink: 0; }
+
+/* 筛选/操作条自身也必须能换行：右栏 380px 装不下
+   「全部+严重+警告+提示+漏报了问题？+全部采纳」（实测 425px），
+   不换行就会被面板 overflow:hidden 裁掉最后一颗按钮。 */
+.qc-gradient-panel .card-header-actions {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  max-width: 100%;
+  margin-right: 0;
+}
 .qc-gradient-panel .card-body {
   padding-top: 8px;
 }
