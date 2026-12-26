@@ -19,7 +19,7 @@
   --header-bg: #ffffff;
   --header-border: #eef0f4;
 
-  --body-bg: #ecf0f6;
+  --body-bg: #f5f7fa;
   --card-bg: #ffffff;
 
   --primary: #2d6cdf;       /* 主色（医用蓝） */
@@ -57,6 +57,28 @@
   --header-height: 60px;
 
   --input-bg: var(--input-bg);        /* 输入框 / 文本域背景 */
+
+  /* ============================================
+     2026-12-26 Revanto 风格重构
+     ============================================
+     签名动作：
+     - 近黑胶囊工具条（.tool-capsule）承载主操作，悬浮在浅色页面上
+     - 大标题 + 元信息行（.hero-head）
+     - 指标卡横排、tabular 大数字、单位小字灰（.metric-grid / .metric-card）
+     - 青绿渐变主面板承载正文（.qc-gradient-panel）
+     保持 Operate 模式：所有图标都带中文标签（不像 Revanto 纯图标轨）。
+     ============================================ */
+
+  /* 胶囊工具条：近黑底色、圆角全包、内边距充足 */
+  --capsule-bg: #1f2937;         /* 近黑，比 sidebar 更暖 */
+  --capsule-bg-hover: #374151;
+  --capsule-text: #e5e7eb;
+  --capsule-text-muted: #9ca3af;
+
+  /* 渐变主面板 */
+  --panel-grad-from: #ecfdf5;    /* 淡青绿 */
+  --panel-grad-to: #f0f9ff;      /* 淡青蓝 */
+  --panel-border: #d1fae5;       /* 淡青绿边 */
 }
 
 /* ---------- 暗色主题（内容区；侧边栏恒为暗色，不随模式变化） ---------- */
@@ -83,6 +105,15 @@
   --success-text: #3fb950;   /* 卡片 6.78 / 徽章底 6.27 */
   --warning-text: #d29922;   /* 卡片 6.83 / 徽章底 6.18 */
   --danger-text:  #ff7b72;   /* 卡片 6.83 / 徽章底 6.76 */
+
+  /* 2026-12-26 Revanto 重构：暗色下胶囊提亮、渐变降低饱和度 */
+  --capsule-bg: #0d1117;
+  --capsule-bg-hover: #21262d;
+  --capsule-text: #e6edf3;
+  --capsule-text-muted: #8b949e;
+  --panel-grad-from: #0d1f1a;
+  --panel-grad-to: #0d1a26;
+  --panel-border: #1f3a30;
 }
 
 /* ---------- Reset & Base ---------- */
@@ -368,7 +399,7 @@ input, select, textarea {
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 16px;
 }
 
 .page-title {
@@ -382,6 +413,133 @@ input, select, textarea {
   font-size: 13px;
   color: var(--text-secondary);
   margin-top: 2px;
+}
+
+/* 2026-12-26：质控页把页面标题交给内容区的 .hero-head 大标题，
+   顶栏这块只留菜单按钮，避免「报告质控」同屏出现两次。
+   其余页面（队列/看板/样本库…）没有 hero，仍由顶栏承担标题职责。
+   用 body 上的 .on-qc-page 类（由 shell.switchPage 切换），不用
+   body:has()——:has() 挂在 body 上会让每次 DOM 变更触发全文档样式重算。 */
+body.on-qc-page .topbar-heading { display: none; }
+
+/* ---------- 页面头（大标题 + 元信息行，Revanto 式） ---------- */
+.hero-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.hero-title {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+
+.hero-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: 6px;
+}
+
+.hero-meta {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex-wrap: wrap;
+}
+
+.hero-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hero-meta-label {
+  font-size: 11px;            /* 不降到 10.5px：功能性文字 11px 是底线（高 DPI/小视口可读性） */
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.hero-meta-value {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 胶囊工具条（Revanto 签名动作） ---------- */
+/* 近黑药丸，承载质控页的主操作组。子按钮透明、hover 提亮；
+   主操作（运行质控）用白底反色，成为胶囊里的唯一亮点。 */
+.tool-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  background: var(--capsule-bg);
+  border-radius: 999px;
+  box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.55);
+  max-width: 100%;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.tool-capsule .cap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--capsule-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.tool-capsule .cap-btn:hover {
+  background: var(--capsule-bg-hover);
+  color: #fff;
+}
+
+.tool-capsule .cap-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.tool-capsule .cap-btn .ico { opacity: 0.85; }
+.tool-capsule .cap-btn:hover .ico { opacity: 1; }
+
+/* 主操作：胶囊内唯一反色按钮 */
+.tool-capsule .cap-btn.cap-primary {
+  background: #fff;
+  color: #111827;
+}
+.tool-capsule .cap-btn.cap-primary:hover {
+  background: #e5e7eb;
+  color: #111827;
+}
+.tool-capsule .cap-btn.cap-primary .ico { opacity: 1; }
+
+/* 分隔线：组与组之间一道极淡竖线 */
+.tool-capsule .cap-sep {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .tool-capsule .cap-btn.cap-primary {
+  background: #e6edf3;
+  color: #0d1117;
 }
 
 .status-badge {
@@ -695,40 +853,66 @@ textarea.qc-textarea:focus {
 .learn-btn.done { background: #1a9565; color: #fff; border-color: #1a9565; }
 .btn-lg { padding: 13px 26px; font-size: 14.5px; }
 
-/* 评分卡片 */
+/* 评分卡片（2026-12-26 重设计：Revanto 指标卡风格）
+   白卡、大号 tabular 数字、进度条在底部、标签在上。四条横排，
+   与 Revanto 的指标卡一一对应。 */
 .score-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(4, 1fr);
   gap: 12px;
 }
 .score-item {
-  background: var(--body-bg);
-  border-radius: var(--radius-sm);
-  padding: 14px 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.score-item:hover {
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border-color));
+  transform: translateY(-1px);
 }
 .score-item .score-label {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.score-item .score-val-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 .score-item .score-val {
-  font-size: 22px;
+  font-size: 32px;
   font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
 }
 .score-item .score-val.excellent { color: var(--success-text); }
 .score-item .score-val.good { color: var(--primary); }
 .score-item .score-val.fair { color: var(--warning-text); }
 .score-item .score-val.poor { color: var(--danger-text); }
 
+.score-item .score-unit {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
 .score-bar {
   height: 6px;
   border-radius: 3px;
   background: var(--border-color);
   overflow: hidden;
-  margin-top: 8px;
+  margin-top: 2px;
 }
 .score-bar-fill {
   height: 100%;
@@ -739,6 +923,38 @@ textarea.qc-textarea:focus {
 .score-bar-fill.good { background: var(--primary); }
 .score-bar-fill.fair { background: var(--warning); }
 .score-bar-fill.poor { background: var(--danger); }
+
+/* ---------- 渐变主面板（Revanto 式） ---------- */
+/* 承载质控发现列表的正文容器：淡青绿→淡青蓝渐变，圆角更大，边为淡青绿。
+   仅承载正文，不再套白卡——卡片套卡片是反模式。 */
+.qc-gradient-panel {
+  background: linear-gradient(135deg,
+    var(--panel-grad-from) 0%,
+    var(--panel-grad-to) 100%);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-lg);
+  padding: 4px 0;
+  overflow: hidden;
+}
+.qc-gradient-panel .card-header {
+  padding: 14px 20px 6px;
+  /* 质控发现卡塞了标题 + 2 个 tab + 4 个筛选 + 2 个按钮，右栏仅 ~420px：
+     允许头部换行，否则标题被挤成竖排单字（实测「质控发现」竖着排）。 */
+  flex-wrap: wrap;
+  row-gap: 6px;
+  justify-content: flex-start;
+}
+.qc-gradient-panel .card-header h3 {
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-right: auto;   /* 把右侧 tab/筛选推到行尾 */
+}
+.qc-gradient-panel .card-header .qctab,
+.qc-gradient-panel .card-header .sev-filter,
+.qc-gradient-panel .card-header .card-header-action { white-space: nowrap; flex-shrink: 0; }
+.qc-gradient-panel .card-body {
+  padding-top: 8px;
+}
 
 /* 发现列表 */
 .finding-list { list-style: none; }
@@ -1133,6 +1349,8 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 @media (max-width: 1200px) {
   .qc-layout { grid-template-columns: 1fr 360px; }
   .stat-cards { grid-template-columns: repeat(2, 1fr); }
+  .score-grid { grid-template-columns: repeat(2, 1fr); }
+  .hero-title { font-size: 26px; }
 }
 /* 1024px 以下（桌面最小宽）：质控单栏、患者信息降 2 列、侧边栏折叠为抽屉、看板卡片降 1 列 */
 @media (max-width: 1024px) {

@@ -304,6 +304,10 @@ function switchPage(pageName, navEl) {
   const target = document.getElementById('page-' + pageName);
   if (target) target.classList.add('active');
 
+  // 质控页有 hero 大标题，顶栏标题让位（避免同屏两个「报告质控」）。
+  // 不用 CSS body:has()——那会让每次 DOM 变更触发全文档样式重算。
+  document.body.classList.toggle('on-qc-page', pageName === 'qc');
+
   // 更新标题
   const info = PAGE_TITLES[pageName] || {};
   document.getElementById('pageTitle').textContent = info.title || '';
@@ -515,6 +519,15 @@ document.getElementById('findingsText').addEventListener('input', function() {
 document.getElementById('impressionText').addEventListener('input', function() {
   document.getElementById('impressionCount').textContent = this.value.length + ' 字';
   delete this.dataset.fromClip;
+});
+
+// hero 元信息摘要：表单一改就同步（2026-12-26 Revanto 重构）
+['mPatient', 'mGender', 'mSite', 'mLaterality'].forEach(function(id) {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener('input', _syncHeroMeta);
+    el.addEventListener('change', _syncHeroMeta);
+  }
 });
 
 // 诊断标题正则：识别报告 / 粘贴分栏 / 切分 三处共用这一份，判据永不漂。
@@ -865,6 +878,25 @@ function setSevFilter(sev) {
   _renderFindingList();
 }
 
+// ==================== hero 元信息摘要（2026-12-26 Revanto 重构） ====================
+// hero-head 右侧把当前患者/性别/部位/侧别做成只读摘要，随元信息表单变化更新。
+// 编辑器仍是下方的 meta-grid；这里是「一眼看到当前是谁」的展示层。
+function _syncHeroMeta() {
+  const map = [
+    ['mPatient', 'heroPatient', '—'],
+    ['mGender', 'heroGender', '未知'],
+    ['mSite', 'heroSite', '—'],
+    ['mLaterality', 'heroLaterality', '无'],
+  ];
+  map.forEach(function(pair) {
+    const src = document.getElementById(pair[0]);
+    const dst = document.getElementById(pair[1]);
+    if (!dst) return;
+    const val = (src && src.value || '').trim();
+    dst.textContent = val || pair[2];
+  });
+}
+
 function renderScore(elId, key, value) {
   const el = document.getElementById(elId);
   // 非质控页（剪贴板/热键后台触发）时 score 元素不存在，直接跳过渲染
@@ -900,6 +932,9 @@ function clearInput() {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
+
+  // 同步 hero-meta 只读摘要（2026-12-26 Revanto 重构：hero 显示当前患者摘要）
+  _syncHeroMeta();
 
   // 重置评分
   ['scoreAcc','scoreComp','scoreNorm','scoreTime'].forEach(id => {
@@ -1145,6 +1180,7 @@ async function _fillMetaFromReport(text, findings, impression) {
     setOrClear('mSite', '');
     setOrClear('mLaterality', '');
   }
+  _syncHeroMeta();
 }
 
 async function onClipboardCopy(text) {

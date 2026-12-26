@@ -33,6 +33,10 @@ function switchPage(pageName, navEl) {
   const target = document.getElementById('page-' + pageName);
   if (target) target.classList.add('active');
 
+  // 质控页有 hero 大标题，顶栏标题让位（避免同屏两个「报告质控」）。
+  // 不用 CSS body:has()——那会让每次 DOM 变更触发全文档样式重算。
+  document.body.classList.toggle('on-qc-page', pageName === 'qc');
+
   // 更新标题
   const info = PAGE_TITLES[pageName] || {};
   document.getElementById('pageTitle').textContent = info.title || '';

@@ -78,6 +78,9 @@ def test_meta_refill_clears_stale_values():
     """
     src = _read(_QC)
     body = _js_fn(src, "_fillMetaFromReport")
+    # 同模块依赖：_fillMetaFromReport 末尾同步 hero 摘要（2026-12-26 重构新增），
+    # 抽函数单独跑时必须一并带上，否则 node 里 ReferenceError。
+    body += "\n" + _js_fn(src, "_syncHeroMeta")
     # 模块级常量要一并带上，否则 node 里 ReferenceError
     consts = re.search(r"^const _META_MODALITY_RE = .*?;$", src, re.M).group(0)
     consts += "\n" + re.search(r"^const _META_MODALITY_MAP = .*?;$", src, re.M).group(0)
@@ -119,6 +122,7 @@ def test_meta_refill_clears_on_backend_failure():
     """后端抽取失败时也要清掉性别/部位——留着比空着更危险（会误报）。"""
     src = _read(_QC)
     body = _js_fn(src, "_fillMetaFromReport")
+    body += "\n" + _js_fn(src, "_syncHeroMeta")   # 同模块依赖，见上
     consts = re.search(r"^const _META_MODALITY_RE = .*?;$", src, re.M).group(0)
     consts += "\n" + re.search(r"^const _META_MODALITY_MAP = .*?;$", src, re.M).group(0)
     script = f"""
