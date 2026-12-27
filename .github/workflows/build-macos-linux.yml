@@ -256,5 +256,11 @@ jobs:
           tag_name: latest-desktop
           name: 星衍AI放射质控（macOS / Linux 最新版）
           files: out/*
+          # 2026-12-27：不标 make_latest——本 job 在 Windows 之后跑完，每次都把
+          # GitHub 的 "Latest" 从 vX.Y.Z 正式版抢到 latest-desktop 上；
+          # releases/latest 随之返回一个没有 Windows 更新包的 release，
+          # 客户端自动更新的下载地址拼成 404。正式版的 Latest 只由
+          # build-windows.yml 的版本化 release（make_latest: true）持有。
+          make_latest: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

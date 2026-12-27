@@ -546,6 +546,16 @@ def check_for_update() -> dict:
             tag = data.get("tag_name", "")
             published = data.get("published_at", "")
             if tag:
+                # 2026-12-27：`releases/latest` 会被 macOS/Linux 的 `latest-desktop`
+                # 发布抢走（它在 Windows 之后发布、同样没标 make_latest:false，
+                # GitHub 以最后发布的为准）。`latest-desktop` 里只有 .dmg/.AppImage，
+                # 没有本平台的更新包（report-qc-portable.zip / latest.tar.gz）——
+                # 拿它去拼地址必然 404。资产清单非空且不含本平台包 → 跳过换下一个源
+                # （tags/latest 镜像与 vX.Y.Z 正式版都带全套资产）。
+                names = {a.get("name") for a in (data.get("assets") or [])
+                         if isinstance(a, dict)}
+                if names and _ASSET_NAME not in names:
+                    continue
                 result["available"] = True
                 result["source"] = "online"
                 # 版本化 tag 形如 v4.5.2；老客户端拿到 "latest" 时保持原样

@@ -265,6 +265,67 @@ def test_update_check_reads_main_branch():
         "仍在从 latest tag 读版本号：刚合并未发版时会误报已是最新")
 
 
+def test_update_skips_release_without_platform_asset():
+    """`releases/latest` 被 latest-desktop 抢走时（只有 dmg/AppImage），不能拿它拼下载地址。
+
+    2026-12-27 实测：macOS/Linux workflow 在 Windows 之后发布 latest-desktop，
+    GitHub 的 Latest 标记被它抢走 → releases/latest 返回 latest-desktop →
+    check_for_update 用它的 assets 找不到 report-qc-portable.zip → 拼出
+    releases/download/latest-desktop/report-qc-portable.zip → 404。
+    """
+    sys.path.insert(0, os.path.join(_ROOT, "src"))
+    import auto_updater as au  # noqa: E402
+    import json as _json
+
+    class _R:
+        def __init__(self, data):
+            self._b = _json.dumps(data).encode()
+
+        def read(self, _n=-1):
+            return self._b
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    calls = []
+
+    def fake_urlopen(req, timeout=0):
+        url = getattr(req, "full_url", str(req))
+        calls.append(url)
+        if url.endswith("/releases/latest"):
+            return _R({"tag_name": "latest-desktop", "published_at": "2026-12-27T15:01:04Z",
+                       "assets": [{"name": "AI.-4.6.0.dmg", "browser_download_url": "x"},
+                                  {"name": "AI.-4.6.0.AppImage", "browser_download_url": "y"}]})
+        return _R({"tag_name": "latest", "published_at": "2026-12-27T14:58:30Z",
+                   "assets": [{"name": au._ASSET_NAME,
+                               "browser_download_url": "https://example.com/latest/" + au._ASSET_NAME}]})
+
+    orig = au.urllib.request.urlopen
+    au.urllib.request.urlopen = fake_urlopen
+    try:
+        res = au.check_for_update()
+    finally:
+        au.urllib.request.urlopen = orig
+    assert res["available"] is True
+    assert res["download_url"] == "https://example.com/latest/" + au._ASSET_NAME, (
+        "没有跳过不含本平台包的 latest-desktop，拼出了 404 地址：" + str(res))
+    assert any(u.endswith("/releases/tags/latest") for u in calls), (
+        "跳过后应回退到 tags/latest 镜像")
+
+
+def test_macos_workflow_does_not_steal_latest():
+    """latest-desktop 发布不能把 GitHub 的 Latest 标记抢走。"""
+    wf = _read(os.path.join(_ROOT, ".github", "workflows", "build-macos-linux.yml"))
+    idx = wf.index("tag_name: latest-desktop")
+    around = wf[idx:idx + 600]
+    assert "make_latest: false" in around, (
+        "latest-desktop 未标 make_latest: false：会把 vX.Y.Z 正式版的 Latest 抢走，"
+        "releases/latest 随之返回没有 Windows 包的 release")
+
+
 # ================================================================ 装机清单
 
 def test_install_smoke_checklist_covers_known_failure_modes():

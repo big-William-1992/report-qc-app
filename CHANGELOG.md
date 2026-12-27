@@ -29,6 +29,12 @@
   按文件名取 `backup_files[0]` 恢复了别的库 → 401。现 conftest 强制
   `QC_BACKUP_ENABLED=0`（测试期不启调度器），该用例只恢复本次 `/backup/run`
   返回的那份备份，并新增守卫用例。
+- **自动更新被 latest-desktop 抢走 Latest 导致 404**：macOS/Linux workflow 在 Windows
+  之后发布 `latest-desktop`（只有 dmg/AppImage）且未标 `make_latest: false`，GitHub 的
+  Latest 被它抢走 → `releases/latest` 返回没有 Windows 更新包的 release →
+  `check_for_update` 拼出 `releases/download/latest-desktop/report-qc-portable.zip` 404。
+  现 `latest-desktop` 发布标 `make_latest: false`；`check_for_update` 遇到资产清单
+  不含本平台包的 release 自动跳过、回退 `tags/latest`。
 
 ---
 
