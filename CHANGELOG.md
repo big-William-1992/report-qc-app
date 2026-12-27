@@ -23,6 +23,12 @@
   跌破 WCAG AA——`--text-secondary`/`--text-muted` 加深、`nav-section-label` 提亮、
   成功/危险按钮与徽标改用深绿/深红实色、门字错误/严重级报告条目统一走 `--danger-text`/
   `--warning-text`、彩色发光统一去除。修复后 `impeccable detect` 对前端零告警。
+- **Windows CI pytest 闸抖动（测试隔离）**：`server/main.py` import 即启动后台备份
+  调度器（60 秒首触发），Windows 上整套测试跑 ~2 分钟会撞上它，调度器把当次绑定的
+  测试库写成 `qc.db.<更早时间戳>` 备份 → `test_backup_run_and_restore_leave_audit_trail`
+  按文件名取 `backup_files[0]` 恢复了别的库 → 401。现 conftest 强制
+  `QC_BACKUP_ENABLED=0`（测试期不启调度器），该用例只恢复本次 `/backup/run`
+  返回的那份备份，并新增守卫用例。
 
 ---
 

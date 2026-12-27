@@ -11,6 +11,15 @@ import tempfile
 if not os.environ.get("QC_APPDATA"):
     os.environ["QC_APPDATA"] = tempfile.mkdtemp(prefix="qc_pytest_appdata_")
 
+# 默认关掉后台自动备份调度器（2026-12-27）：server/main.py 在 import 时就会
+# start_scheduler()，线程 60 秒后首次触发 run_backup()，把**当时碰巧绑定的库**
+# 写进 QC_BACKUP_DIR。整套 pytest 在 Windows 跑 ~2 分钟会撞上这个 60 秒点，
+# 调度器产出的 qc.db.<更早时间戳> 排在测试自己那份备份前面，
+# test_backup_run_and_restore_leave_audit_trail 于是恢复了别人的库 → 401。
+# 文档已给开关（src/backup.py QC_BACKUP_ENABLED），测试期一律关（不 setdefault：
+# 外壳环境里若有 true 也要压掉，测试隔离不该取决于跑测试的人的环境）。
+os.environ["QC_BACKUP_ENABLED"] = "0"
+
 _HERE = os.path.dirname(__file__)
 _ROOT = os.path.dirname(_HERE)
 for _p in (_HERE, os.path.join(_ROOT, "src"), _ROOT):

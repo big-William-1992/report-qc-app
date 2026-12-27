@@ -99,6 +99,21 @@ def _audit_actions(client, headers, limit=100):
     return [row.get("action") for row in rows]
 
 
+def test_backup_scheduler_is_disabled_during_tests():
+    """测试期不得启动后台备份调度器（2026-12-27，Windows build 闸失败的真因）。
+
+    server/main.py 在 import 时调 backup.start_scheduler()：线程 60 秒后首次
+    run_backup()，把当时绑定的库写进 QC_BACKUP_DIR。整套 pytest 在 Windows
+    跑 ~2 分钟会撞上这个 60 秒点；调度器产出的 qc.db.<更早时间戳> 排在前面，
+    test_backup_run_and_restore_leave_audit_trail 取 backup_files[0] 就恢复了
+    别的用例的库 → 账号不存在 → 401。conftest 已强制 QC_BACKUP_ENABLED=0，
+    这里守住它不被改回去。
+    """
+    import backup as bk
+    assert os.environ.get("QC_BACKUP_ENABLED", "").lower() in ("0", "false", "no")
+    assert bk._scheduler_thread is None, "测试期后台备份调度器不应启动"
+
+
 def test_backup_run_and_restore_leave_audit_trail(admin_client):
     """备份/恢复必须留痕，恢复尤其——它是唯一能整库回滚审计本身的动作。
 
@@ -108,13 +123,18 @@ def test_backup_run_and_restore_leave_audit_trail(admin_client):
     恢复，这三个月内的审计记录会一起消失，事后没有任何痕迹显示"有人恢复过备份"。
     """
     c, H = admin_client
-    assert c.post("/api/v1/admin/backup/run", headers=H).status_code == 200
+    run_r = c.post("/api/v1/admin/backup/run", headers=H)
+    assert run_r.status_code == 200
     assert "backup_run" in _audit_actions(c, H), "备份未写审计"
 
-    status = c.get("/api/v1/admin/backup/status", headers=H).json()
-    files = (status.get("data") or {}).get("backup_files") or []
-    db_names = [f.get("name", "") for f in files if str(f.get("name", "")).startswith("qc.db")]
-    assert db_names, f"备份目录里没有 qc.db 备份，用例前提不成立：{files}"
+    # 只认本次 /backup/run 自己产出的那个 qc.db 备份（2026-12-27）：此前按文件名
+    # 排序取 backup_files[0]，Windows 上跑满 120s 时后台调度器（60s 首触发）会
+    # 往同目录写一份更早时间戳的 qc.db.*（别的用例绑定的库），排在最前 →
+    # 恢复了别人的库 → 账号不存在 → 401。备份文件名直接用接口返回的 dest。
+    run_files = (run_r.json().get("data") or {}).get("files") or []
+    db_names = [os.path.basename(f.get("dest", "")) for f in run_files
+                if f.get("label") == "qc.db" and f.get("ok")]
+    assert db_names, f"本次备份没有产出 qc.db 备份，用例前提不成立：{run_files}"
 
     r = c.post("/api/v1/admin/backup/restore", json={"name": db_names[0]}, headers=H)
     assert r.status_code == 200, f"恢复失败：{r.status_code} {r.text[:200]}"
