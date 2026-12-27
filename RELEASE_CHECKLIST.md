@@ -1,7 +1,7 @@
 # 星衍放射质控软件 · 发布清单
 
 > MetaGPT SOP · Phase 5 — Engineer
-> 版本：v4.5.2 · 更新日期：2026-12-22
+> 版本：v4.6.0 · 更新日期：2026-12-27
 > 状态：现行流程
 
 ---
@@ -28,7 +28,7 @@
 **单一事实来源**：`src/version.py`
 
 ```python
-APP_VERSION = "4.5.2"
+APP_VERSION = "4.6.0"
 ```
 
 **版本号规范**：
@@ -287,8 +287,8 @@ curl http://127.0.0.1:8000/api/v1/version
 ### 7.1 Git 标签
 
 ```bash
-git tag -a v4.5.2 -m "Release v4.5.2 (2026-12-22)"
-git push github v4.5.2
+git tag -a v4.6.0 -m "Release v4.6.0 (2026-12-27)"
+git push github v4.6.0
 ```
 
 ### 7.2 版本生命周期
@@ -304,6 +304,11 @@ git push github v4.5.2
 ### 7.3 发布记录
 
 ```
+v4.6.0 - 2026-12-27
+  新增：磨玻璃（Glassmorphism）视觉体系——卡片/指标卡/渐变面板/顶栏磨砂玻璃 + 双主题 token
+  新增：点击抖动微交互（motion.js 单一委托，prefers-reduced-motion 自动关闭）
+  修复：磨玻璃底上 6 类对比度告警 + 2 条彩色光晕（impeccable 检测器零告警）
+
 v4.5.2 - 2026-12-22
   修复：剪贴板回填时 meta 陈旧污染——剪贴板只换描述/结论、从不碰 meta，导致
         meta 空时 R1/R3/R6/R18/R21 五条规则静默退出（该报的没报），或 meta 留

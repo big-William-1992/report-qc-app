@@ -5,6 +5,27 @@
 
 ---
 
+## v4.6.0 (2026-12-27)
+
+> 官网分发版：磨玻璃 UI 重构（Revanto 风格）+ 点击抖动微交互 + 对比度修复。**无数据库
+> schema 变更**，可直接覆盖升级。前端全部为静态文件，随 exe 打包。
+
+### 新增 (Added)
+- **磨玻璃（Glassmorphism）视觉体系**：卡片/指标卡/渐变面板/顶栏统一磨砂玻璃质感
+  （`backdrop-filter: blur(18px) saturate(1.4)` + 顶部高光 + 悬浮阴影），背景三团
+  蓝/绿/橙光晕（`body::before`，不随滚动移动）；深浅双主题各有一套玻璃 token。
+- **点击抖动微交互**：所有按钮/导航格/选项卡/筛选芯片点击时做 240ms 微位移抖动
+  （`motion.js` 单一事件委托实现），`prefers-reduced-motion` 时自动关闭。
+- **DESIGN.md**：记录玻璃 token 与「标志性动作」设计契约。
+
+### 修复 (Fixed)
+- **对比度告警（impeccable 检测器 6 类 + 2 条彩色光晕）**：磨玻璃底色让若干原合规文字
+  跌破 WCAG AA——`--text-secondary`/`--text-muted` 加深、`nav-section-label` 提亮、
+  成功/危险按钮与徽标改用深绿/深红实色、门字错误/严重级报告条目统一走 `--danger-text`/
+  `--warning-text`、彩色发光统一去除。修复后 `impeccable detect` 对前端零告警。
+
+---
+
 ## v4.5.2 (2026-12-22)
 
 > meta 陈旧污染修复 + 版本化发布 + 装机实测清单。**无数据库 schema 变更**，
