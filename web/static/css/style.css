@@ -34,9 +34,9 @@
 
   /* 状态色的「文字版」：原色留作背景（进度条/LED/toast 底），
      文字端用加深变体以满足 WCAG AA 4.5:1（2026-12 对比度修复） */
-  --success-text: #14804f;   /* 白底 4.96 / 浅绿底 4.60 */
-  --warning-text: #9a5a06;   /* 白底 5.47 / 浅橙底 4.98 */
-  --danger-text:  #c4302f;   /* 白底 5.51 / 浅红底 4.80 */
+  --success-text: #0f7040;   /* 白底 6.15 / 浅绿底 5.70 / 玻璃卡 5.59（2026-12-28 加深，原 #14804f 在玻璃上仅 4.51 压线） */
+  --warning-text: #9a5a06;   /* 白底 5.47 / 浅橙底 4.98 / 玻璃卡 4.79 */
+  --danger-text:  #c4302f;   /* 白底 5.51 / 浅红底 4.80 / 玻璃卡 4.83 */
 
   --text-primary: #2d3436;
   /* 2026-12-28 磨玻璃：卡片底从纯白变成半透明（透过 body 柔光色斑），
@@ -310,7 +310,7 @@ input, select, textarea {
   color: #ffffff;
   font-weight: 600;
   border-color: rgba(255,255,255,0.12);
-  box-shadow: 0 4px 12px rgba(45,108,223,0.35);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.22);
 }
 .nav-cell .nav-cell-ico {
   font-size: 19px;
@@ -335,7 +335,9 @@ input, select, textarea {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 1px;
-  color: rgba(160,174,192,0.5);
+  /* 2026-12-28：alpha 0.5 在 #1a1d2e 上合成出 #5d6677（2.9:1，不达 WCAG AA）；
+     0.78 合成 → 5.04:1。 */
+  color: rgba(160,174,192,0.78);
   font-weight: 600;
 }
 .nav-grid + .nav-section-label { padding-top: 20px; }
@@ -916,12 +918,15 @@ textarea.qc-textarea:focus {
   background: var(--primary);
   color: #fff;
 }
-.btn-primary:hover { background: #1e54c7; box-shadow: 0 4px 12px rgba(45,108,223,0.3); }
+.btn-primary:hover { background: #1e54c7; box-shadow: 0 4px 12px rgba(15,23,42,0.25); }
 .btn-success {
-  background: var(--success);
+  /* 白字必须配深一档的绿：--success #1fa971 上白字仅 3.0:1（AA 不过），
+     固定用 #14804f（白字 4.96:1）——不能用 --success-text，暗色主题里它是
+     浅绿 #3fb950（白字仅 2.5:1）。 */
+  background: #14804f;
   color: #fff;
 }
-.btn-success:hover { background: #1a9565; box-shadow: 0 4px 12px rgba(31,169,113,0.3); }
+.btn-success:hover { background: #0f6040; }
 .btn-outline {
   background: transparent;
   color: var(--text-secondary);
@@ -932,7 +937,7 @@ textarea.qc-textarea:focus {
 .btn-xs { padding: 3px 9px; font-size: 11px; border-radius: 6px; cursor: pointer; }
 .learn-btn { background: var(--primary-light, #e8f0fe); color: var(--primary, #2d6cdf); border: 1px solid var(--border-color, #cbd5e0); }
 .learn-btn:hover { background: var(--primary, #2d6cdf); color: #fff; }
-.learn-btn.done { background: #1a9565; color: #fff; border-color: #1a9565; }
+.learn-btn.done { background: #14804f; color: #fff; border-color: #14804f; }
 .btn-lg { padding: 13px 26px; font-size: 14.5px; }
 
 /* 评分卡片（2026-12-26 重设计：Revanto 指标卡风格）
@@ -1283,7 +1288,7 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 .conn-status .led {
   width: 8px; height: 8px; border-radius: 50%;
 }
-.conn-status.connected .led { background: var(--success); box-shadow: 0 0 6px var(--success); }
+.conn-status.connected .led { background: var(--success); }
 .conn-status.disconnected .led { background: var(--text-muted); }
 .conn-status.error .led { background: var(--danger); }
 
@@ -1540,7 +1545,7 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 .nav-badge {
   position: absolute; top: 6px; right: 8px;
   min-width: 17px; height: 17px; padding: 0 5px;
-  border-radius: 9px; background: #e5484d; color: #fff;
+  border-radius: 9px; background: #c4302f; color: #fff;
   font-size: 10px; font-weight: 700; line-height: 17px; text-align: center;
   box-shadow: 0 2px 6px rgba(229,72,77,0.45);
 }
@@ -1551,9 +1556,10 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
   padding: 12px 18px; border-top: 1px solid var(--border-color, #e3e8f0);
 }
 .btn-danger {
-  background: #e5484d; color: #fff; border: 1px solid #e5484d;
+  /* 白字配深红：#e5484d 白字 3.9:1 → #c4302f 白字 5.51:1 */
+  background: #c4302f; color: #fff; border: 1px solid #c4302f;
 }
-.btn-danger:hover { background: #cf3b40; box-shadow: 0 4px 12px rgba(229,72,77,0.3); }
+.btn-danger:hover { background: #a82826; }
 
 /* 开关行（复选框 + 文字） */
 .switch-row {
@@ -1582,7 +1588,7 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
   border-radius: 8px; background: var(--input-bg, #f8fafc); font-size: 13px;
 }
 .scan-word { font-family: ui-monospace, Menlo, monospace; font-weight: 700; color: #d64545; }
-.scan-word.ok { color: #1a9565; }
+.scan-word.ok { color: var(--success-text); }
 .scan-arrow { color: var(--text-muted, #94a3b8); }
 .scan-count { font-size: 11px; color: var(--text-muted, #94a3b8); background: var(--bg-main, #eef2f7); padding: 1px 7px; border-radius: 20px; }
 .scan-reason { flex: 1 1 200px; font-size: 11.5px; color: var(--text-muted, #94a3b8); }
@@ -1656,7 +1662,7 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
   border: 1px solid var(--border-color, #e3e8f0); background: var(--bg-input, #f5f7fb);
   color: var(--text-primary);
 }
-.gate-err { color: #e53e3e; font-size: 12.5px; min-height: 16px; }
+.gate-err { color: var(--danger-text); font-size: 12.5px; min-height: 16px; }
 .gate-actions { margin-top: 6px; }
 .gate-links {
   display: flex; gap: 20px; justify-content: center; margin-top: 14px;
@@ -1713,8 +1719,8 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 .report-sub-title { font-size: 13px; font-weight: 700; color: var(--text-primary); margin-bottom: 10px; }
 .report-block { min-height: 120px; }
 .report-sev { display: inline-flex; align-items: center; gap: 4px; }
-.report-sev.critical { color: #e53e3e; }
-.report-sev.warning { color: #dd6b20; }
+.report-sev.critical { color: var(--danger-text); }
+.report-sev.warning { color: var(--warning-text); }
 .report-sev.info { color: var(--text-muted); }
 
 /* ==================== 一键采纳修正（应用修正 / 记入词库） ==================== */
@@ -1735,7 +1741,7 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 .typo-status.off { background: #cbd5e0; }
 .typoff-btn { border: 1px solid #cbd5e0; color: var(--text-muted); background: transparent; cursor: pointer; }
 .typoff-btn:hover { background: rgba(0,0,0,.04); }
-.danger-outline { border: 1px solid #e53e3e; color: #e53e3e; background: transparent; cursor: pointer; }
+.danger-outline { border: 1px solid var(--danger-text); color: var(--danger-text); background: transparent; cursor: pointer; }
 .danger-outline:hover { background: rgba(229,62,62,.08); }
 #typoTable td { padding: 5px 10px; vertical-align: middle; }
 

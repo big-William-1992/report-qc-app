@@ -34,11 +34,11 @@ font-family: -apple-system, "system-ui", "SF Pro Display",
 | 危险浅底 | `--danger-light` | `#fbecec` | |
 | 中性信息 | `--info` | `#64748b` | 石板灰 |
 | 正文 | `--text-primary` | `#2d3436` | |
-| 次文本 | `--text-secondary` | `#636e72` | |
-| 弱文本 | `--text-muted` | `#5f6b71` | v4.5.0 由 `#b2bec3` 加深（1.90→5.49:1，达 WCAG AA） |
-| 状态文字（绿） | `--success-text` | `#14804f` | 文字专用深色变体；原 `--success` 留给背景（4.96:1） |
-| 状态文字（橙） | `--warning-text` | `#9a5a06` | 同上（5.47:1） |
-| 状态文字（红） | `--danger-text` | `#c4302f` | 同上（5.51:1） |
+| 次文本 | `--text-secondary` | `#505a5e` | 2026-12-28 由 `#636e72` 加深（玻璃卡上 4.42→6.02:1） |
+| 弱文本 | `--text-muted` | `#556167` | v4.5.0 由 `#b2bec3` 加深；2026-12-28 再加深（玻璃卡上 5.42:1） |
+| 状态文字（绿） | `--success-text` | `#0f7040` | 2026-12-28 由 `#14804f` 加深（玻璃卡上 4.51 压线 → 5.59:1；白底 6.15） |
+| 状态文字（橙） | `--warning-text` | `#9a5a06` | 同上（白底 5.47 / 玻璃 4.79:1） |
+| 状态文字（红） | `--danger-text` | `#c4302f` | 同上（白底 5.51 / 玻璃 4.83:1） |
 | 边框 | `--border-color` | `#dce3ee` | |
 | 卡片底 | `--card-bg` | `#ffffff` | |
 | 页面底 | `--body-bg` | `#f5f7fa` | 2026-12-26 由 `#ecf0f6` 提亮（卡片与底色区分更清晰） |
@@ -46,10 +46,10 @@ font-family: -apple-system, "system-ui", "SF Pro Display",
 | 渐变起 | `--panel-grad-from` | `#ecfdf5` | 质控发现面板渐变起点（淡青绿） |
 | 渐变止 | `--panel-grad-to` | `#f0f9ff` | 渐变终点（淡青蓝） |
 | 渐变边 | `--panel-border` | `#d1fae5` | |
-| 玻璃底 | `--glass-bg` | `rgba(255,255,255,0.62)` | 2026-12-27 磨玻璃卡片半透明白（暗色 `rgba(22,27,38,0.62)`） |
+| 玻璃底 | `--glass-bg` | `rgba(255,255,255,0.52)` | 2026-12-27 磨玻璃卡片半透明白（暗色 `rgba(22,27,38,0.62)`）；0.62→0.52 为增强可见度 |
 | 玻璃底·强 | `--glass-bg-strong` | `rgba(255,255,255,0.82)` | 顶栏等需要更强不透明度的玻璃（暗色 0.84） |
 | 玻璃边 | `--glass-border` / `--glass-border-soft` | 白 0.75 / 石板 0.55 | 磨玻璃高光描边 |
-| 柔光色斑 | `--aura-1/2/3` | 蓝/绿/橙低 alpha | `body::before` 铺的三团 radial-gradient，给玻璃透出氛围色 |
+| 柔光色斑 | `--aura-1/2/3` | 蓝 .30 / 绿 .26 / 橙 .20 | `body::before` 铺的三团 radial-gradient，给玻璃透出氛围色 |
 
 > **磨玻璃层（2026-12-27）**：`.card` / `.score-item` / `.qc-gradient-panel` / `.topbar` 统一走 `backdrop-filter: blur(18px) saturate(1.4)` + 半透明底 + 高光描边。层次来自 `body::before` 的固定色斑（`z-index:-1; pointer-events:none`），玻璃卡片背后才有「东西」可透。**注意**：`backdrop-filter` 与 `background-attachment:fixed` 是真实的重绘成本，已在实机验证 ~49fps、DOM 变更全量回流 3.5ms，无回归；若未来在低端机出现卡顿，优先降 `--glass-blur` 而非拆玻璃。
 
