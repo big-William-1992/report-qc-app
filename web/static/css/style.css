@@ -91,17 +91,19 @@
      边缘一圈高光描边。在浅色页面上靠 body 的柔光色斑提供「背后有东西」的层次，
      玻璃卡片才能透出氛围色。所有值都带 rgba 的 alpha，暗色主题单独覆盖。
      */
-  --glass-bg: rgba(255, 255, 255, 0.62);
+  --glass-bg: rgba(255, 255, 255, 0.52);
   --glass-bg-strong: rgba(255, 255, 255, 0.82);
   --glass-border: rgba(255, 255, 255, 0.75);
   --glass-border-soft: rgba(203, 213, 225, 0.55);
   --glass-blur: 18px;
   --glass-shadow: 0 8px 32px -12px rgba(15, 23, 42, 0.18);
+  /* 顶部内高光：玻璃边缘那一道「反光」，让半透明卡片看起来是实体玻璃而不是白纸 */
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.65);
 
   /* 背景柔光色斑（body::before 用 radial-gradient 铺，给玻璃透出氛围色） */
-  --aura-1: rgba(45, 108, 223, 0.16);   /* 品牌蓝 */
-  --aura-2: rgba(31, 169, 113, 0.14);   /* 医疗绿 */
-  --aura-3: rgba(232, 148, 26, 0.10);   /* 暖橙 */
+  --aura-1: rgba(45, 108, 223, 0.30);   /* 品牌蓝 */
+  --aura-2: rgba(31, 169, 113, 0.26);   /* 医疗绿 */
+  --aura-3: rgba(232, 148, 26, 0.20);   /* 暖橙 */
 }
 
 /* ---------- 暗色主题（内容区；侧边栏恒为暗色，不随模式变化） ---------- */
@@ -144,6 +146,7 @@
   --glass-border: rgba(120, 140, 170, 0.18);
   --glass-border-soft: rgba(120, 140, 170, 0.12);
   --glass-shadow: 0 8px 32px -12px rgba(0, 0, 0, 0.55);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --aura-1: rgba(88, 166, 255, 0.16);
   --aura-2: rgba(63, 185, 80, 0.12);
   --aura-3: rgba(210, 153, 34, 0.10);
@@ -179,9 +182,9 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(42vw 42vw at 8% 4%, var(--aura-1), transparent 62%),
-    radial-gradient(38vw 38vw at 96% 12%, var(--aura-2), transparent 60%),
-    radial-gradient(46vw 46vw at 70% 96%, var(--aura-3), transparent 62%);
+    radial-gradient(42vw 42vw at 30% 8%, var(--aura-1), transparent 64%),
+    radial-gradient(40vw 40vw at 94% 16%, var(--aura-2), transparent 62%),
+    radial-gradient(46vw 46vw at 62% 96%, var(--aura-3), transparent 64%);
   background-attachment: fixed;
 }
 
@@ -695,12 +698,12 @@ body.on-qc-page .topbar-heading { display: none; }
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   border-radius: var(--radius-md);
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
   border: 1px solid var(--glass-border-soft);
   overflow: hidden;
   transition: box-shadow 0.2s, border-color 0.2s, transform 0.2s;
 }
-.card:hover { box-shadow: var(--shadow-md); border-color: var(--glass-border); }
+.card:hover { box-shadow: var(--glass-highlight), var(--shadow-md); border-color: var(--glass-border); }
 
 .card-header {
   padding: 16px 20px;
@@ -946,7 +949,7 @@ textarea.qc-textarea:focus {
   backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   border: 1px solid var(--glass-border-soft);
   border-radius: var(--radius-md);
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
@@ -956,7 +959,7 @@ textarea.qc-textarea:focus {
 .score-item:hover {
   border-color: color-mix(in srgb, var(--primary) 35%, var(--glass-border-soft));
   transform: translateY(-1px);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--glass-highlight), var(--shadow-md);
 }
 .score-item .score-label {
   font-size: 11.5px;
@@ -1020,7 +1023,7 @@ textarea.qc-textarea:focus {
   backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
   padding: 4px 0;
   overflow: hidden;
 }
