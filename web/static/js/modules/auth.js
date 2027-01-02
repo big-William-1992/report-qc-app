@@ -1,4 +1,4 @@
-import { toast, apiFetch, escapeHtml, confirmAction, APP_SETTINGS, AUTH } from "./core.js";
+import { toast, apiFetch, escapeHtml, confirmAction, APP_SETTINGS, AUTH, DEFAULT_PASSWORD } from "./core.js";
 import { switchPage, loadUsers } from "./shell.js";
 
 // ==================== 账号 / 授权（启动闸门） ====================
@@ -51,7 +51,7 @@ async function gateCreate() {
   const pwd   = document.getElementById('gaPwd').value;
   const pwd2  = document.getElementById('gaPwd2').value;
   if (!empId) return setGateErr('gaErr', '请输入工号');
-  if (pwd.length < 8) return setGateErr('gaErr', '密码至少 8 位，且需含字母和数字');
+  if (pwd !== DEFAULT_PASSWORD && pwd.length < 8) return setGateErr('gaErr', '密码至少 8 位（或使用默认密码 12345）');
   if (pwd !== pwd2) return setGateErr('gaErr', '两次密码不一致');
   try {
     // 登录页自助注册走 /accounts/register（始终 doctor、注册后回登录页）；
@@ -118,7 +118,7 @@ async function gateChangePwd() {
   const newPwd = document.getElementById('gpNew').value;
   const newPwd2 = document.getElementById('gpNew2').value;
   if (!empId || !oldPwd) return setGateErr('gpErr', '请输入工号和旧密码');
-  if (newPwd.length < 8) return setGateErr('gpErr', '新密码至少 8 位，且需含字母和数字');
+  if (newPwd !== DEFAULT_PASSWORD && newPwd.length < 8) return setGateErr('gpErr', '新密码至少 8 位（或使用默认密码 12345）');
   if (newPwd !== newPwd2) return setGateErr('gpErr', '两次新密码不一致');
   try {
     const res = await apiFetch('/api/v1/accounts/change-password', {
@@ -784,6 +784,32 @@ async function loadChangelog() {
 }
 
 export { bootstrapGate };
+
+// ==================== 回车键提交（2026-12-31） ====================
+// 此前登录 / 创建账号 / 激活 / 改密 / 会话解锁的输入框都没绑回车：
+// 输完工号密码按回车毫无反应，只能拿鼠标点按钮。这里统一绑定一次（脚本在
+// body 末尾加载，DOM 已就绪），输入框里按 Enter 等价于点对应的主按钮。
+// 用 e.isComposing 排除中文输入法选词时的回车（否则选完候选词会误触发登录）。
+(function _bindGateEnterKey() {
+  const bindings = [
+    ['glEmpId', gateLogin], ['glPwd', gateLogin],
+    ['gaEmpId', gateCreate], ['gaName', gateCreate],
+    ['gaPwd', gateCreate], ['gaPwd2', gateCreate],
+    ['gActCode', gateActivate],
+    ['gpEmpId', gateChangePwd], ['gpOld', gateChangePwd],
+    ['gpNew', gateChangePwd], ['gpNew2', gateChangePwd],
+    ['lockPwd', unlockSession],
+  ];
+  bindings.forEach(function (pair) {
+    const el = document.getElementById(pair[0]);
+    if (!el) return;
+    el.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      pair[1]();
+    });
+  });
+})();
 
 Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, lockSession, unlockSession, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, openUpdateModal, closeUpdateModal, startUpdateDownload, startUpdateInstall, refreshLicenseInfo, loadChangelog });
 

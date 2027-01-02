@@ -227,6 +227,20 @@ def test_clip_watch_keys_in_backend_defaults():
     assert '"clip_watch_focus"' in block, "clip_watch_focus 未进默认设置 → 置前选项存不住"
 
 
+def test_paste_split_shortcut_in_backend_defaults():
+    """paste_split 重绑要能持久化：PUT 的 shortcuts 白名单来自 _DEFAULT_SETTINGS。
+
+    设置页有「粘贴全文并分栏」这一行，但后端默认 shortcuts 少 paste_split 时，
+    用户重绑保存后该动作会被静默丢弃（2027-01-01 补）。
+    """
+    main = _read(_MAIN)
+    m = re.search(r"\"shortcuts\": \{(.*?)\n    \}", main, re.S)
+    assert m, "未找到 server/main.py 的 _DEFAULT_SETTINGS['shortcuts']"
+    block = m.group(1)
+    for act in ("run_qc", "save_sample", "paste_split", "ocr_capture", "toggle_theme"):
+        assert f'"{act}"' in block, f"后端默认 shortcuts 缺少 {act} → 重绑保存后会被丢弃"
+
+
 def test_no_duplicate_default_settings():
     """deps.py 曾有一份从未被 import 的 _DEFAULT_SETTINGS 副本（AGENTS.md §14.0）。"""
     assert "_DEFAULT_SETTINGS" not in _read(_DEPS), (

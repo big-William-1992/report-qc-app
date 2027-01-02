@@ -42,6 +42,9 @@ from .rules_size import SizeRulesMixin
 from .rules_sentence import SentenceRulesMixin
 from .rules_template import TemplateRulesMixin
 from .rules_critical import CriticalRulesMixin
+from .rules_standard import StandardRulesMixin
+from .rules_guide import GuideRulesMixin
+from .rule_sources import RULE_BASIS
 
 class _KG:
     def expected_gender_for_organ(self, organ: str) -> Optional[str]:
@@ -112,7 +115,7 @@ def run_engine(eng, text: str, meta: dict):
 
 class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
                  SizeRulesMixin, SentenceRulesMixin, TemplateRulesMixin,
-                 CriticalRulesMixin):
+                 CriticalRulesMixin, StandardRulesMixin, GuideRulesMixin):
     def __init__(self):
         self.kg = _KG()
         self.rules_config = load_rules_config()
@@ -159,7 +162,31 @@ class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
                   + (self._r19_homophone(text)
                      if self.rules_config.get("enable_r19", True) else [])
                   + (self._r16_followup_timeframe(text)
-                     if self.rules_config.get("enable_r16") else []))
+                     if self.rules_config.get("enable_r16") else [])
+                  # 标准规范类规则 R27–R34（2027-01-02）：DB11/T 2505—2025 + 2024 指标 + RCR/Sci Rep
+                  + (self._r27_degree_word(text)
+                     + self._r28_vague_enhancement(text)
+                     + self._r29_vague_advice(text)
+                     + self._r30_comparison_date(text)
+                     + self._r31_impression_order(text)
+                     + self._r32_option_count(text)
+                     + self._r33_staging(text)
+                     + self._r34_diag_in_findings(text)
+                     # 指南/规范类 R35–R47（2027-01-02 第二批）：增强描述/尺寸/格式/RADS/随访
+                     + self._r35_enhance_missing(text, secs)
+                     + self._r36_size_conflict(text)
+                     + self._r37_measure_mixed(text)
+                     + self._r38_punct_format(text)
+                     + self._r39_postop_site(text)
+                     + self._r40_clinical_info(text)
+                     + self._r41_tech_desc(text)
+                     + self._r42_single_diameter(text)
+                     + self._r43_density_ref(text)
+                     + self._r44_rads_missing(text, meta)
+                     + self._r45_rads_action(text)
+                     + self._r46_dup_text(text)
+                     + self._r47_fleischner(text)
+                     if self.rules_config.get("enable_standard_rules", True) else []))
         # 繁体/异体字提示（2026-08-18）：避免简体词典对繁体输入静默误判
         _trad = self._traditional_hits(text)
         if _trad:
@@ -170,6 +197,10 @@ class RuleEngine(MetaRulesMixin, TypoRulesMixin, ConsistencyRulesMixin,
                 "", (-1, -1)))
         # 跨规则去重：同一事实的多规则冗余告警仅保留主规则一条（见 _DEDUP_GROUPS）
         _finds = _dedup_findings(_finds)
+        # 逐条补「依据」（标准/文献条款）：质控结果可显示「依据：DB11/T 2505—2025 7.5.4(c)」
+        for _f in _finds:
+            if not getattr(_f, "basis", ""):
+                _f.basis = RULE_BASIS.get(_f.rule_id, "")
         return _finds
 
     def run_with_feedback(self, text: str, meta: dict) -> List[Finding]:

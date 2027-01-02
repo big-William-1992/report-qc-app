@@ -14,7 +14,7 @@ server/models.py — SQLAlchemy ORM 模型（多用户 / 科室自托管）
 import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Text, DateTime, ForeignKey, Index, UniqueConstraint, Boolean,
+    Column, Integer, String, Text, DateTime, ForeignKey, Index, UniqueConstraint, Boolean, Float,
 )
 from sqlalchemy.orm import relationship
 from server.db import Base
@@ -58,6 +58,9 @@ class Sample(Base):
     report_text = Column(Text)
     findings_json = Column(Text, comment="质控发现（JSON 数组）")
     scores_json = Column(Text, comment="四维评分（JSON）")
+    # 2027-01-02：录入来源与 OCR 置信度（OCR 来源可追溯，避免 OCR 错字被当成报告错误）
+    source = Column(String(32), nullable=True, default="", comment="录入来源：manual|paste|clipboard|ocr_screen|ocr_file|pacs")
+    ocr_confidence = Column(Float, nullable=True, comment="OCR 整体平均置信度（0-1；非 OCR 来源为空）")
     created_at = Column(DateTime, default=datetime.datetime.now)
 
 

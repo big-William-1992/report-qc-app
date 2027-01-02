@@ -192,5 +192,97 @@
   },
   "enable_r19": true,
   "r19_sensitivity": "medium",
-  "disabled_typos": []
+  "disabled_typos": [],
+  "enable_standard_rules": true,
+  "standard_terms": {
+    "density_grading": [
+      "明显低",
+      "稍低",
+      "等",
+      "稍高",
+      "明显高"
+    ],
+    "density_degree_nonstandard": [
+      "略高",
+      "略低",
+      "偏高",
+      "偏低"
+    ],
+    "enhancement_grading": [
+      "无强化",
+      "轻度强化",
+      "中度强化",
+      "明显强化"
+    ],
+    "enhancement_vague": [
+      "未见明显强化",
+      "强化不明显",
+      "强化程度不明显",
+      "强化程度不明",
+      "强化不详",
+      "隐约强化"
+    ],
+    "comparison_words": [
+      "较前",
+      "较前片",
+      "较前次",
+      "与前片",
+      "与旧片",
+      "与既往",
+      "较既往",
+      "较旧片",
+      "对比前片"
+    ],
+    "vague_advice": [
+      "建议结合临床",
+      "请结合临床",
+      "结合临床进一步",
+      "建议临床进一步",
+      "建议结合临床进一步检查"
+    ],
+    "diagnosis_terms_in_findings": [
+      "肺癌",
+      "肺腺癌",
+      "肺鳞癌",
+      "小细胞肺癌",
+      "肝癌",
+      "肝细胞癌",
+      "胆管癌",
+      "胃癌",
+      "结直肠癌",
+      "结肠癌",
+      "直肠癌",
+      "食管癌",
+      "胰腺癌",
+      "乳腺癌",
+      "甲状腺癌",
+      "宫颈癌",
+      "卵巢癌",
+      "子宫内膜癌",
+      "前列腺癌",
+      "肾癌",
+      "膀胱癌",
+      "鼻咽癌",
+      "脑胶质瘤",
+      "胶质母细胞瘤",
+      "脑膜瘤",
+      "淋巴瘤",
+      "骨髓瘤",
+      "转移瘤",
+      "血管瘤",
+      "胆囊结石",
+      "肾结石",
+      "输尿管结石",
+      "膀胱结石",
+      "胆管结石",
+      "肺炎",
+      "肺结核",
+      "阑尾炎",
+      "骨折"
+    ]
+  },
+  "enable_r40_clinical_info": false,
+  "enable_r42_single_diameter": false,
+  "enable_r43_density_ref": false,
+  "enable_r47_fleischner": false
 }

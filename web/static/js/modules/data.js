@@ -1,6 +1,6 @@
 import { toast, apiFetch, confirmAction, escapeHtml, APP_SETTINGS, AUTH, animateNumber, setVal } from "./core.js";
 import { SEV_META, gotoPage } from "./shell.js";
-import { effectiveLaterality, splitReportSections, _qcAllFindings } from "./qc.js";
+import { effectiveLaterality, splitReportSections, _qcAllFindings, setReportSource } from "./qc.js";
 import { currentQcMeta } from "./rules.js";
 
 // ==================== 待质控队列 ====================
@@ -478,6 +478,12 @@ async function viewSample(sid) {
         <div><span>成像方式</span><b>${escapeHtml(s.modality || '--')}</b></div>
         <div><span>检查部位</span><b>${escapeHtml(s.applied_site || '--')}${s.laterality ? '（' + escapeHtml(s.laterality) + '）' : ''}</b></div>
         <div><span>操作工号</span><b>${escapeHtml(s.user_id || '--')}</b></div>
+        <div><span>录入来源</span><b>${escapeHtml(({
+          manual: '手工录入', paste: '粘贴分栏', clipboard: '剪贴板监听',
+          ocr_screen: '屏幕 OCR', ocr_screen_edited: '屏幕 OCR（人工修改）',
+          ocr_file: '图片 OCR', ocr_file_edited: '图片 OCR（人工修改）',
+          sample: '样本库'
+        })[s.source] || s.source || '--')}${s.ocr_confidence != null ? ' · 置信度 ' + escapeHtml(String(s.ocr_confidence)) : ''}</b></div>
         <div><span>发现数</span><b>${findings.length}</b></div>
         ${Object.entries(scores).map(([k, v]) =>
           `<div><span>${escapeHtml(k)}</span><b>${typeof v === 'number' ? v.toFixed(1) : escapeHtml(String(v))}</b></div>`).join('')}
@@ -496,11 +502,12 @@ async function viewSample(sid) {
             <div class="finding-explain-detail">${escapeHtml(explainItems.slice(1).join('\n'))}</div>
           </details>` : ''}
         </div>` : '';
+        const basisLine = f.basis ? `<div class="finding-basis"><span class="finding-basis-tag">依据</span><span>${escapeHtml(f.basis)}</span></div>` : '';
         return `<li class="finding-item">
           <span class="severity-dot ${f.severity}"></span>
           <span class="sev-badge ${m.cls}">${ico(m.icon,'ico-sm')} ${m.label}</span>
           <div><div class="finding-text ${m.cls}">${escapeHtml(f.message)}</div>
-          <div class="finding-meta">${escapeHtml(f.rule_id || '')} · ${escapeHtml(f.error_type || '')}</div>${explainLine}</div>
+          <div class="finding-meta">${escapeHtml(f.rule_id || '')} · ${escapeHtml(f.error_type || '')}</div>${basisLine}${explainLine}</div>
         </li>`; }).join('')}</ul>`
         : '<div style="font-size:13px;color:var(--text-muted);">无发现，报告质量良好</div>'}
     `;
@@ -522,6 +529,7 @@ function loadSampleToWorkspace(s) {
   document.getElementById('impressionText').value = parts.impression;
   document.getElementById('findingsCount').textContent = parts.findings.length + ' 字';
   document.getElementById('impressionCount').textContent = parts.impression.length + ' 字';
+  setReportSource('sample');
   window.ACTIVE_QUEUE_ID = null;   // 来自样本库，非队列条目
   closeSampleModal();
   gotoPage('qc');

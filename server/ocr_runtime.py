@@ -44,10 +44,26 @@ OCR_CACHE_MAX = 12
 OCR_LOCK = threading.Lock()
 
 
-def grab_fullscreen():
-    """抓取整屏。macOS 未授权「屏幕录制」时会拿到纯黑图（不抛异常）→ 主动报错。"""
+def grab_fullscreen(capture: dict = None):
+    """抓取屏幕/窗口（支持多显示器与指定窗口，2027-01-02）。
+
+    macOS 未授权「屏幕录制」时会拿到纯黑图或 screencapture 报错（不抛错时全黑）
+    → 主动报错。capture 配置为空/缺省时退回主屏（与旧行为一致）。
+    """
     from PIL import ImageGrab
-    img = ImageGrab.grab()
+    if capture and isinstance(capture, dict) and (
+            str(capture.get("mode") or "").lower() == "window"
+            or capture.get("display_id") not in (None, "", 0)):
+        try:
+            try:
+                from . import screen_capture as _sc
+            except ImportError:
+                import screen_capture as _sc
+            img = _sc.capture(capture)
+        except Exception as exc:
+            raise RuntimeError(f"截屏失败（{type(exc).__name__}）：{exc}") from exc
+    else:
+        img = ImageGrab.grab()
     if img is None:
         raise RuntimeError("截屏返回空图")
     try:

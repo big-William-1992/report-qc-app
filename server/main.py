@@ -427,7 +427,8 @@ def sample_create(req: SampleCreate, request: Request, emp: str = Depends(requir
     sid = samplelib.save_sample(
         req.report, req.meta, findings, score,
         anonymize=req.anonymize, user_id=user_id,
-        dept_id=accounts.get_dept_id(user_id))
+        dept_id=accounts.get_dept_id(user_id),
+        source=req.source or "", ocr_confidence=req.ocr_confidence)
     return _envelope(True, "OK", {"id": sid})
 
 
@@ -824,6 +825,7 @@ _DEFAULT_SETTINGS = {
     "shortcuts": {
         "run_qc":      {"mods": ["ctrl"], "key": "Enter"},   # 运行质控
         "save_sample": {"mods": ["ctrl"], "key": "s"},       # 存入样本库
+        "paste_split": {"mods": ["ctrl", "shift"], "key": "v"},  # 粘贴全文并分栏
         "ocr_capture": {"mods": ["ctrl", "shift"], "key": "o"},  # 识别并质控（框选OCR）
         "toggle_theme":{"mods": ["ctrl"], "key": "t"},       # 明暗主题切换
     },

@@ -10,10 +10,23 @@ import os
 import sys
 import hashlib
 from typing import Optional
-from urllib.parse import quote as _urlquote
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import URL as _SAURL
 from sqlalchemy.orm import sessionmaker, declarative_base
+
+
+def sqlite_url_for_path(path: str):
+    """本地文件路径 → SQLAlchemy sqlite URL（`URL` 对象，可直接 create_engine）。
+
+    2026-12-31 修复（项目路径含中文 → 库落到百分号编码的字面目录）：
+    此前用 `urllib.parse.quote(path)` 编码后拼 `sqlite:///`，但 SQLAlchemy 创建
+    sqlite 引擎时**不会**解码 `%XX`，sqlite3 收到的是字面量：项目目录
+    `/Users/xiejun/AI放射质控软件` 被编码成 `/Users/xiejun/AI%E6%94%BE…`，
+    实际打开的库在「名字带百分号编码的另一个目录」里（`assets/qc.db` 里的账号
+    与真实 `assets/qc.db` 从未被访问）。`URL.create` 只在必要时转义并保留
+    空格/中文/`?`/`#`，不改变落盘位置。"""
+    return _SAURL.create("sqlite", database=(path or "").replace("\\", "/"))
 
 # 项目根：默认库落在 <root>/assets/qc.db（源码运行）。
 # 冻结（PyInstaller）后不能回溯 __file__（PYZ 合成路径），也不能用 sys._MEIPASS
@@ -43,7 +56,8 @@ else:
 # 后果：源码运行时账号/科室/队列/设置落 <root>/qc.db，样本落 <root>/assets/qc.db，
 # 多用户的数据归属无法靠同库约束保证（打包态两者恰好同目录，所以问题一直没暴露）。
 _DEFAULT_DB_FILE = os.path.abspath(os.path.join(_PROJECT_ROOT, "assets", "qc.db"))
-_DEFAULT_DB = "sqlite:///" + _urlquote(_DEFAULT_DB_FILE.replace("\\", "/"), safe="/:")
+# 2026-12-31：不再用 quote()：SQLAlchemy 对 sqlite 路径不解码 %XX（见 sqlite_url_for_path）
+_DEFAULT_DB = sqlite_url_for_path(_DEFAULT_DB_FILE)
 
 DATABASE_URL = os.environ.get("DATABASE_URL", _DEFAULT_DB)
 
@@ -57,9 +71,10 @@ def _make_engine(url: str):
       uvicorn 线程并发访问 qc.db 时不再互锁。WAL 是库级持久属性（设一次永久生效，
       重复执行幂等无害）；个别文件系统/网络盘不支持时降级回滚模式即可，不致命。
     """
-    _args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+    _is_sqlite = str(url).startswith("sqlite")
+    _args = {"check_same_thread": False} if _is_sqlite else {}
     eng = create_engine(url, connect_args=_args, future=True, pool_pre_ping=True)
-    if url.startswith("sqlite"):
+    if _is_sqlite:
         @event.listens_for(eng, "connect")
         def _sqlite_pragmas(dbapi_conn, _record):
             cur = dbapi_conn.cursor()
@@ -301,15 +316,22 @@ def _migrate_users_disabled(eng) -> None:
     """幂等迁移（2026-12-13）：旧 users 表补 disabled 列（账号停用）。
 
     create_all 不会给已存在表加列，需手工 ALTER；SQLite 的 ADD COLUMN 无 IF NOT EXISTS，
-    先用 PRAGMA 探测列是否存在。默认 0（启用），保证存量账号不受影响。"""
-    try:
-        with eng.connect() as c:
-            cols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
-            if cols and "disabled" not in cols:
-                c.execute("ALTER TABLE users ADD COLUMN disabled BOOLEAN DEFAULT 0")
-                c.execute("COMMIT")
-    except Exception:  # silent-except-ok: 表不存在等：由 create_all 兜底
-        return  # 表不存在等：由 create_all 兜底
+    先用 PRAGMA 探测列是否存在。默认 0（启用），保证存量账号不受影响。
+
+    2026-12-31 修复（该迁移此前是死代码，老库升级必挂）：
+    1) 2026-09-30 迁移框架化时 `init_db()` 里的调用点被删，却没登记成 `@migration`
+       → 老库（如 2026-09 的 assets/qc.db）的 users 表从未补上 disabled 列，
+       ORM 查询 `users.disabled` 直接 OperationalError；
+    2) 原实现用 `conn.execute("字符串")`，SQLAlchemy 2.0 必抛
+       ObjectNotExecutableError 且被 except 吞掉 —— 即便被调用也不会生效。
+       现改 `exec_driver_sql`，由 migrations 的 `0004_users_disabled_column` 转调。
+    """
+    with eng.begin() as c:
+        cols = [r[1] for r in c.exec_driver_sql(
+            "PRAGMA table_info(users)").fetchall()]
+        if cols and "disabled" not in cols:
+            c.exec_driver_sql(
+                "ALTER TABLE users ADD COLUMN disabled BOOLEAN DEFAULT 0")
 
 
 def _migrate_queue_hash(eng) -> None:

@@ -173,7 +173,7 @@ def _break_gender(text, gender_cn=None, rng=None):
 BREAKERS = [
     ("R2-LATERALITY", _break_laterality),
     ("R8-TYPO", _break_typo),
-    ("R22-QUAL", _break_qual),
+    ("R22-SIZE", _break_qual),
     ("R5-CONSISTENCY", _break_omission),
     ("R1-GENDER", _break_gender),
 ]

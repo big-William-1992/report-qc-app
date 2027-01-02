@@ -242,6 +242,31 @@ def _m0003(eng) -> None:
     _db._migrate_settings_uk(eng)
 
 
+@migration("0004_users_disabled_column", "users 表补 disabled 列（账号停用；2026-12-13 加列迁移的登记）")
+def _m0004(eng) -> None:
+    # 2026-12-31：_migrate_users_disabled 在迁移框架化时漏了登记 —— 调用点被删、
+    # 函数留在 db.py 里成死代码，老库 users 表一直没有 disabled 列。
+    from server import db as _db
+    _db._migrate_users_disabled(eng)
+
+
+@migration("0005_samples_source_columns", "samples 表补 source / ocr_confidence 列（OCR 来源与置信度追溯）")
+def _m0005(eng) -> None:
+    # 2027-01-02：OCR 录入来源与置信度需随样本入库；老库 ALTER 补列（幂等）。
+    from sqlalchemy import inspect as _inspect
+    insp = _inspect(eng)
+    if not insp.has_table("samples"):
+        return
+    cols = {c["name"] for c in insp.get_columns("samples")}
+    with eng.begin() as c:
+        if "source" not in cols:
+            c.exec_driver_sql(
+                "ALTER TABLE samples ADD COLUMN source VARCHAR(32) DEFAULT ''")
+        if "ocr_confidence" not in cols:
+            c.exec_driver_sql(
+                "ALTER TABLE samples ADD COLUMN ocr_confidence FLOAT")
+
+
 if __name__ == "__main__":  # pragma: no cover - 运维排查入口
     # 用法：python -c "from server import db, migrations; print(migrations.registered())"
     for v, d in registered():

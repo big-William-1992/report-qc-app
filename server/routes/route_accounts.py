@@ -29,9 +29,10 @@ from fastapi import (APIRouter, Depends, Header, HTTPException, Request,
 from server.core import _envelope
 from server.deps import (_clear_login_failures, _login_locked,
                          _record_login_failure, log_audit)
-from server.security import (COOKIE_NAME, TOKEN_TTL, _emp_from_auth,
-                             make_token, require_admin, require_emp,
-                             require_license_active)  # noqa: F401
+from server.security import (COOKIE_NAME, TOKEN_TTL,
+                             _emp_from_request, local_trust_allowed,
+                             make_token, require_admin,
+                             require_emp, require_license_active)  # noqa: F401
 from server.schemas import (AccountCreate, ChangePwdReq, DeptReq, LoginReq,
                             PwdReq, RegisterReq, RoleReq)
 
@@ -76,28 +77,46 @@ def account_create(req: AccountCreate, request: Request, response: Response,
     # 首个账号免鉴权引导（boot）；已存在账号则必须登录后才能创建（防滥用）。
     # X-Emp-Id 头仅限本机（127.0.0.1）兜底：内网 --host 0.0.0.0 部署时，
     # 任意客户端伪造 X-Emp-Id 即可批量创建账号（2026-08-18 修复）。
+    # 2027-01-02：先用 _emp_from_request（Cookie + Bearer）识别管理员——
+    # 此前只认 Authorization 头，SPA 走 httpOnly Cookie 时在非本机部署会 401；
+    # 本机仍保留 X-Emp-Id 兜底。
+    existing = accounts.count_accounts()
     emp = None
-    if accounts.count_accounts() > 0:
-        emp = _emp_from_auth(authorization)
-        if not emp:
-            _local = request.client and request.client.host in ("127.0.0.1", "::1", "localhost")
-            if _local:
-                emp = (x_emp_id or "").strip()
+    if existing > 0:
+        emp = _emp_from_request(request, authorization)
+        if not emp and local_trust_allowed(request):
+            # 2027-01-02 安全修复：本机 X-Emp-Id 兜底必须走 local_trust_allowed
+            #（回环 + 无代理转发头 + 未被 QC_LOCAL_TRUST=0 关闭）。此前只查
+            # request.client.host == 127.0.0.1，反代同机部署时所有内网请求都是
+            # 127.0.0.1 → 带 X-Emp-Id: <管理员工号> 即可免令牌建管理员账号。
+            # 同时要求工号真实存在，避免把随便写的字符串当已登录身份。
+            _cand = (x_emp_id or "").strip()
+            if _cand and accounts.account_exists(_cand):
+                emp = _cand
         if not emp:
             raise HTTPException(401, "创建账号需登录：Authorization: Bearer <token>")
         if accounts.get_role(emp) != "admin":
             raise HTTPException(403, "仅管理员可创建账号")
     _client_ip = request.client.host if request.client else ""
     _operator = emp or "boot"
-    ok, msg = accounts.create_account(req.emp_id, req.password, req.name)
+    # 角色/科室（2027-01-02）：添加用户界面可选角色（admin/doctor）与科室；
+    # 不传时保持原行为（doctor，首账号由 create_account 强制 admin）。
+    ok, msg = accounts.create_account(req.emp_id, req.password, req.name,
+                                      role=req.role or "doctor",
+                                      dept_id=req.dept_id)
     if not ok:
         return _envelope(False, "ERR", {}, msg)
     log_audit(_operator, "account_created",
-              {"target": req.emp_id}, _client_ip)
+              {"target": req.emp_id, "role": req.role or "doctor",
+               "dept_id": req.dept_id}, _client_ip)
     # 首账号自动 admin 已在 create_account 的 INSERT 事务内原子判定（BEGIN IMMEDIATE），
     # 无需在此二次 count+set_role（旧实现有并发竞态，两个并发首账号可都成 admin）
-    token = make_token(req.emp_id)   # 首个账号创建即登录，免去二次登录
-    _set_auth_cookie(response, token, request)
+    token = make_token(req.emp_id)
+    # 仅在「首个账号引导」时下发会话 Cookie：管理员在用户管理里添加其他用户时，
+    # 绝不能把管理员的浏览器会话顶成新建账号（此前无条件 set_cookie → 添加完用户
+    # 管理员自己被踢成医生）。token 仍随响应体返回，供脚本/测试使用。
+    if existing == 0:
+        _set_auth_cookie(response, token, request)
     return _envelope(True, "OK",
                      {"token": token, "emp_id": req.emp_id, "name": req.name,
                       "role": accounts.get_role(req.emp_id)}, msg)
@@ -133,8 +152,7 @@ def account_change_password(req: ChangePwdReq, request: Request):
         _record_login_failure(emp_id)
         log_audit(emp_id, "password_change_failed", {}, _client_ip)
         return _envelope(False, "ERR", {}, "工号或旧密码错误")
-    if len(req.new_password or "") < 8:
-        return _envelope(False, "ERR", {}, "新密码至少 8 位，且需含字母和数字")
+    # 强度校验统一交给 accounts.reset_password（含默认密码 12345 的放行）
     ok, msg = accounts.reset_password(emp_id, req.new_password)
     if not ok:
         return _envelope(False, "ERR", {}, msg)
@@ -240,10 +258,9 @@ def account_set_disabled(request: Request, emp_id: str, req: Dict[str, Any],
 def account_reset_password(request: Request, emp_id: str, req: PwdReq,
                            admin: str = Depends(require_admin)):
     _ip = request.client.host if request.client else ""
-    if len(req.password or "") < 6:
-        return _envelope(False, "ERR", {}, "密码至少 6 位")
-    if not accounts.reset_password(emp_id, req.password):
-        return _envelope(False, "ERR", {}, "账号不存在")
+    ok, msg = accounts.reset_password(emp_id, req.password)
+    if not ok:
+        return _envelope(False, "ERR", {}, msg)
     log_audit(admin, "password_reset", {"target": emp_id}, _ip)
     return _envelope(True, "OK", {}, "密码已重置")
 
@@ -257,5 +274,4 @@ def account_set_dept(request: Request, emp_id: str, req: DeptReq, admin: str = D
         return _envelope(False, "ERR", {}, "账号不存在")
     log_audit(admin, "dept_changed", {"target": emp_id, "dept_id": req.dept_id}, _ip)
     return _envelope(True, "OK", {}, "科室已更新")
-
 

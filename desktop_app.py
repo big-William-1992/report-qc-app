@@ -247,13 +247,12 @@ def _resolve_port(preferred: int) -> int:
 
 HOST = "127.0.0.1"
 PREFERRED_PORT = int(os.environ.get("XY_QC_PORT", "8500"))
-if sys.platform.startswith("win"):
-    # Windows：单实例锁=首选端口绑定（见 _acquire_singleton，2026-08-23）。
-    # 单例模式下不允许静默换端口——首选端口被占即视为已有实例在运行，
-    # main() 会提示退出；_resolve_port 的临时端口兜底仅限 macOS/Linux。
-    PORT = PREFERRED_PORT
-else:
-    PORT = _resolve_port(PREFERRED_PORT)
+# 端口解析推迟到 main()（2027-01-01 修复）：此前在模块导入时就算 PORT，而
+# _resolve_port() 在 8500 被占时会 _free_preferred_port()——把命令行含 desktop_app
+# 的运行中进程 SIGTERM 掉。于是只要有任何东西 import desktop_app（pytest 收集、
+# 工具脚本、检查脚本），正在使用的桌面版就自己退出（无报错栈、锁文件残留）。
+# 单实例判定交给 main() 里的 _acquire_singleton()：锁文件 PID 存活时直接提示退出。
+PORT = PREFERRED_PORT
 BASE = f"http://{HOST}:{PORT}"
 
 # 全局热键库（pynput）；缺失时降级
@@ -276,6 +275,55 @@ GLOBAL_HOTKEYS = {
 _ACTIVE_HOTKEYS = dict(GLOBAL_HOTKEYS)
 _HOTKEY_LOCK = threading.Lock()          # 保护 _ACTIVE_HOTKEYS 并发读写
 _HOTKEY_LISTENER = None                  # pynput GlobalHotKeys 实例（需在 Listener 线程运行）
+
+
+def _ax_is_trusted() -> bool:
+    """macOS：当前进程是否已获「辅助功能 / 输入监控」授权（pynput 监听全局键盘的前提）。
+
+    pynput 在未授权时只在日志里打一行 warning，然后照常返回 ready、却收不到
+    任何按键——用户看到的就是「后台快捷键没反应」。这里主动探测，供设置页
+    明确提示要授权给谁，而不是让快捷键静默失效。非 macOS 无此权限模型，直接 True。
+    """
+    if not sys.platform.startswith("darwin"):
+        return True
+    try:
+        from ApplicationServices import AXIsProcessTrusted   # pyobjc（venv 已装）
+        return bool(AXIsProcessTrusted())
+    except Exception:
+        pass
+    try:
+        import ctypes
+        import ctypes.util
+        lib_path = ctypes.util.find_library("ApplicationServices")
+        if not lib_path:
+            return True          # 查不到框架：无法判定，不误报
+        lib = ctypes.cdll.LoadLibrary(lib_path)
+        lib.AXIsProcessTrusted.restype = ctypes.c_bool
+        return bool(lib.AXIsProcessTrusted())
+    except Exception:
+        return True              # 探测失败不误报「未授权」
+
+
+def global_hotkey_status() -> dict:
+    """后台全局热键的可用状态（设置页提示 / 详情用）。
+
+    available: pynput 是否已安装（未装则后台热键完全不可用）
+    trusted:   macOS 辅助功能/输入监控是否已授权（未授权时监听器收不到任何按键）
+    reason:    不可用/未授权时给用户看的中文说明；正常时为空串
+    short:     一行短提示（启动 toast 用）
+    """
+    if not _HAVE_PYNPUT:
+        return {"available": False, "trusted": False,
+                "short": "未安装 pynput：后台快捷键不可用，窗口内快捷键仍生效",
+                "reason": "未安装 pynput，后台热键不可用（窗口聚焦时快捷键仍生效）"}
+    if _ax_is_trusted():
+        return {"available": True, "trusted": True, "short": "", "reason": ""}
+    return {"available": True, "trusted": False,
+            "short": "后台快捷键未生效：macOS 需在 系统设置 → 隐私与安全性 → "
+                     "辅助功能 / 输入监控 授权本终端后重启（窗口内快捷键不受影响）",
+            "reason": "系统未授权后台热键：请到 系统设置 → 隐私与安全性 → "
+                      "辅助功能 / 输入监控 勾选启动本软件的终端（或 Python），"
+                      "然后重启软件；窗口聚焦时快捷键不受影响"}
 
 
 def _mods_to_pynput(mods, key) -> str:
@@ -362,7 +410,12 @@ def _run_hotkey_listener():
                         for combo, js in GLOBAL_HOTKEYS.items()}
         hot = _pynput_kb.GlobalHotKeys(bindings)
         _HOTKEY_LISTENER = hot
-        print(f"[全局热键] 已注册 {len(bindings)} 个：", ", ".join(bindings.keys()))
+        st = global_hotkey_status()
+        if st["available"] and st["trusted"]:
+            print(f"[全局热键] 已注册 {len(bindings)} 个：", ", ".join(bindings.keys()))
+        else:
+            # 未授权时 pynput 仍会「注册成功」但一个按键都收不到：必须说清楚
+            print(f"[警告] 全局热键已注册 {len(bindings)} 个但当前不生效：{st['reason']}")
         hot.run()   # 阻塞直到 stop()
     except Exception as e:
         print(f"[警告] 全局热键启动失败（可能缺少辅助功能/输入监控权限）：{e}")
@@ -519,6 +572,13 @@ class Bridge:
         except Exception as e:  # noqa: BLE001
             print("[全局热键] applyGlobalHotkeys 失败:", e)
             return False
+
+    def globalHotkeyStatus(self):
+        """设置页查询后台热键是否真的生效（pynput 是否可用 + macOS 是否已授权）。"""
+        try:
+            return global_hotkey_status()
+        except Exception as e:  # noqa: BLE001
+            return {"available": False, "trusted": False, "reason": str(e)}
 
 
 def _eval_js(js: str):
@@ -742,6 +802,13 @@ def main():
                    "请先退出原实例后再启动。\n"
                    "（单实例保护：防止两个实例并发写数据库导致数据损坏）" % PREFERRED_PORT)
         sys.exit(0)
+    # 端口解析放在单实例锁之后（仅 macOS/Linux）：锁被存活实例持有时上面已经退出，
+    # 不会误杀正在使用的桌面版；走到这里说明没有活实例，才清理 8500 上的残留进程。
+    # Windows 用端口绑定判定单例，PORT 固定为 PREFERRED_PORT，不做兜底换端口。
+    if not sys.platform.startswith("win"):
+        global PORT, BASE
+        PORT = _resolve_port(PREFERRED_PORT)
+        BASE = f"http://{HOST}:{PORT}"
     # Windows 冻结（PyInstaller）下需尽早调用，避免子进程/线程相关异常。
     try:
         import multiprocessing

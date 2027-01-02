@@ -169,3 +169,27 @@ def test_restore_roundtrip_hits_resolved_target(isolated_backup):
     assert os.path.abspath(out["restored"][0]["to"]) == os.path.abspath(str(unified))
     # 恢复后的库仍可读回数据
     assert samplelib.get_sample(1, str(unified))["dept_id"] == "RAD"
+
+def test_sqlite_url_for_path_keeps_chinese_and_space_literal(tmp_path):
+    """2026-12-31：项目路径含中文时库落到百分号编码目录（SQLAlchemy 不解码 %XX）。
+    sqlite_url_for_path 必须让真实路径原样落盘，且能正常建表/写入。"""
+    from sqlalchemy import text
+    from server.db import sqlite_url_for_path
+
+    real = tmp_path / "中文 目录" / "qc.db"
+    real.parent.mkdir(parents=True, exist_ok=True)
+    eng = sdb._make_engine(sqlite_url_for_path(str(real)))
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE t (x INTEGER)"))
+        c.execute(text("INSERT INTO t VALUES (1)"))
+    assert real.is_file(), "库文件应落在真实中文目录，而不是百分号编码目录"
+    assert not (tmp_path / "%E4%B8%AD%E6%96%87%20%E7%9B%AE%E5%BD%95").exists()
+
+    # 相对/含 ? # 等特殊字符也不被截断（Windows 文件名系统不允许 ?/#，仅非 Windows 验证）
+    if not sys.platform.startswith("win"):
+        odd = tmp_path / "a?b#c" / "qc.db"
+        odd.parent.mkdir(parents=True, exist_ok=True)
+        eng2 = sdb._make_engine(sqlite_url_for_path(str(odd)))
+        with eng2.begin() as c:
+            c.execute(text("CREATE TABLE t (x INTEGER)"))
+        assert odd.is_file()

@@ -5,21 +5,25 @@
 
 /* ---------- CSS 变量体系 ---------- */
 :root {
-  /* 色板 */
-  --sidebar-bg: #1a1d2e;
-  --sidebar-hover: #252a40;
+  /* 色板（2026-12-31 白底磨玻璃：侧边栏也改成浅色半透明玻璃，暗色主题里再覆回深色） */
+  --sidebar-bg: rgba(255, 255, 255, 0.68);
+  --sidebar-hover: rgba(45, 108, 223, 0.08);
   --sidebar-active: #2d6cdf;
-  --sidebar-text: #a0aec0;
-  --sidebar-text-active: #ffffff;
-  --sidebar-brand-sub: #A9C2EA;
-  --sidebar-tips-bg: #16356A;
-  --sidebar-tips-label: #DDE7F6;
-  --sidebar-tips-key: #7FD4FF;
+  --sidebar-text: #3d4654;
+  --sidebar-text-active: #1d4ed8;
+  --sidebar-brand: #111827;
+  --sidebar-brand-sub: #4b5563;
+  --sidebar-border: rgba(15, 23, 42, 0.07);
+  --sidebar-muted: #5b6570;
+  --sidebar-tips-bg: rgba(255, 255, 255, 0.55);
+  --sidebar-tips-border: rgba(255, 255, 255, 0.8);
+  --sidebar-tips-label: #374151;
+  --sidebar-tips-key: #1d4ed8;
 
   --header-bg: #ffffff;
   --header-border: #eef0f4;
 
-  --body-bg: #f5f7fa;
+  --body-bg: #f4f6fb;
   --card-bg: #ffffff;
 
   --primary: #2d6cdf;       /* 主色（医用蓝） */
@@ -60,7 +64,8 @@
   --sidebar-width: 240px;
   --header-height: 60px;
 
-  --input-bg: var(--input-bg);        /* 输入框 / 文本域背景 */
+  /* 输入框 / 文本域背景：半透明白（此前误写成 var(--input-bg) 自引用 → 实际透明） */
+  --input-bg: rgba(255, 255, 255, 0.72);
 
   /* ============================================
      2026-12-26 Revanto 风格重构
@@ -73,11 +78,18 @@
      保持 Operate 模式：所有图标都带中文标签（不像 Revanto 纯图标轨）。
      ============================================ */
 
-  /* 胶囊工具条：近黑底色、圆角全包、内边距充足 */
-  --capsule-bg: #1f2937;         /* 近黑，比 sidebar 更暖 */
-  --capsule-bg-hover: #374151;
-  --capsule-text: #e5e7eb;
-  --capsule-text-muted: #9ca3af;
+  /* 胶囊工具条：白底磨玻璃药丸（暗色主题覆回近黑） */
+  --capsule-bg: rgba(255, 255, 255, 0.66);
+  --capsule-bg-hover: rgba(45, 108, 223, 0.10);
+  --capsule-text: #1f2937;
+  --capsule-text-muted: #5b6570;
+  --capsule-border: rgba(255, 255, 255, 0.8);
+  --capsule-sep: rgba(15, 23, 42, 0.12);
+  --capsule-focus: #2d6cdf;
+
+  /* 浅色磨玻璃通用：悬停底 / 遮罩底 */
+  --chip-bg: rgba(15, 23, 42, 0.05);
+  --overlay-bg: rgba(226, 232, 240, 0.6);
 
   /* 渐变主面板 */
   --panel-grad-from: #ecfdf5;    /* 淡青绿 */
@@ -91,23 +103,47 @@
      边缘一圈高光描边。在浅色页面上靠 body 的柔光色斑提供「背后有东西」的层次，
      玻璃卡片才能透出氛围色。所有值都带 rgba 的 alpha，暗色主题单独覆盖。
      */
-  --glass-bg: rgba(255, 255, 255, 0.52);
-  --glass-bg-strong: rgba(255, 255, 255, 0.82);
-  --glass-border: rgba(255, 255, 255, 0.75);
-  --glass-border-soft: rgba(203, 213, 225, 0.55);
+  --glass-bg: rgba(255, 255, 255, 0.58);
+  --glass-bg-strong: rgba(255, 255, 255, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.85);
+  --glass-border-soft: rgba(203, 213, 225, 0.6);
   --glass-blur: 18px;
-  --glass-shadow: 0 8px 32px -12px rgba(15, 23, 42, 0.18);
+  --glass-shadow: 0 8px 32px -12px rgba(15, 23, 42, 0.14);
   /* 顶部内高光：玻璃边缘那一道「反光」，让半透明卡片看起来是实体玻璃而不是白纸 */
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 
-  /* 背景柔光色斑（body::before 用 radial-gradient 铺，给玻璃透出氛围色） */
-  --aura-1: rgba(45, 108, 223, 0.30);   /* 品牌蓝 */
-  --aura-2: rgba(31, 169, 113, 0.26);   /* 医疗绿 */
-  --aura-3: rgba(232, 148, 26, 0.20);   /* 暖橙 */
+  /* 背景柔光色斑（body::before 用 radial-gradient 铺，给玻璃透出氛围色）。
+     2026-12-31 白底磨玻璃：靛蓝 / 粉 / 蜜桃三团淡色（对照参考稿的白底玻璃）。 */
+  --aura-1: rgba(99, 102, 241, 0.20);   /* 靛蓝 */
+  --aura-2: rgba(236, 72, 153, 0.14);   /* 粉 */
+  --aura-3: rgba(251, 146, 60, 0.14);   /* 蜜桃 */
+  --aura-4: rgba(56, 189, 248, 0.10);   /* 天蓝（中央提亮，参考稿右侧的手机画面冷调） */
+
+  /* 页面底色第二档（底部略深一点的冷灰蓝，让白玻璃卡有层次） */
+  --body-bg-2: #e9eef7;
 }
 
-/* ---------- 暗色主题（内容区；侧边栏恒为暗色，不随模式变化） ---------- */
+/* ---------- 暗色主题（内容区） ---------- */
 [data-theme="dark"] {
+  /* 侧边栏：暗色主题下回到深蓝黑（浅色主题才是浅色玻璃） */
+  --sidebar-bg: rgba(20, 25, 38, 0.86);
+  --sidebar-hover: rgba(255, 255, 255, 0.07);
+  --sidebar-text: #a0aec0;
+  --sidebar-text-active: #ffffff;
+  --sidebar-brand: #ffffff;
+  --sidebar-brand-sub: #A9C2EA;
+  --sidebar-border: rgba(255, 255, 255, 0.06);
+  --sidebar-muted: rgba(160, 174, 192, 0.78);
+  --sidebar-tips-bg: rgba(22, 53, 106, 0.7);
+  --sidebar-tips-border: rgba(127, 212, 255, 0.18);
+  --sidebar-tips-label: #DDE7F6;
+  --sidebar-tips-key: #7FD4FF;
+  --chip-bg: rgba(255, 255, 255, 0.06);
+  --overlay-bg: rgba(13, 17, 23, 0.7);
+  --capsule-border: rgba(120, 140, 170, 0.2);
+  --capsule-sep: rgba(255, 255, 255, 0.14);
+  --capsule-focus: #ffffff;
+
   --body-bg: #0e1118;
   --card-bg: #161b26;
   --header-bg: #12161f;
@@ -150,6 +186,7 @@
   --aura-1: rgba(88, 166, 255, 0.16);
   --aura-2: rgba(63, 185, 80, 0.12);
   --aura-3: rgba(210, 153, 34, 0.10);
+  --aura-4: rgba(120, 140, 170, 0.06);
 }
 
 /* ---------- Reset & Base ---------- */
@@ -165,7 +202,8 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC",
                "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
   color: var(--text-primary);
-  background: var(--body-bg);
+  /* 白底磨玻璃：页面底色偏白、带一层很淡的冷调渐变（参考稿的白底而非纯灰） */
+  background: linear-gradient(180deg, var(--body-bg) 0%, var(--body-bg-2, var(--body-bg)) 100%);
   display: flex;
   min-height: 100vh;
   overflow-x: hidden;
@@ -182,9 +220,10 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(42vw 42vw at 30% 8%, var(--aura-1), transparent 64%),
-    radial-gradient(40vw 40vw at 94% 16%, var(--aura-2), transparent 62%),
-    radial-gradient(46vw 46vw at 62% 96%, var(--aura-3), transparent 64%);
+    radial-gradient(42vw 42vw at 22% 6%, var(--aura-1), transparent 64%),
+    radial-gradient(38vw 38vw at 88% 10%, var(--aura-2), transparent 62%),
+    radial-gradient(44vw 44vw at 68% 98%, var(--aura-3), transparent 64%),
+    radial-gradient(30vw 30vw at 36% 58%, var(--aura-4), transparent 66%);
   background-attachment: fixed;
 }
 
@@ -225,10 +264,14 @@ input, select, textarea {
 
 /* ---------- 布局骨架 ---------- */
 
-/* 左侧导航栏 */
+/* 左侧导航栏：白底磨玻璃（浅色半透明 + blur，透出身后的柔光色斑） */
 .sidebar {
   width: var(--sidebar-width);
   background: var(--sidebar-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border-right: 1px solid var(--sidebar-border);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.5);
   display: flex;
   flex-direction: column;
   position: fixed;
@@ -238,6 +281,7 @@ input, select, textarea {
   z-index: 100;
   transition: transform 0.3s ease;
 }
+[data-theme="dark"] .sidebar { box-shadow: none; }
 
 /* 汉堡按钮：默认隐藏，≤1024px 窄屏显示，用于展开折叠的侧边栏 */
 .sidebar-toggle-btn {
@@ -245,7 +289,7 @@ input, select, textarea {
   width: 34px; height: 34px;
   border-radius: 50%;
   align-items: center; justify-content: center;
-  background: var(--body-bg); color: var(--text-secondary);
+  background: var(--chip-bg); color: var(--text-secondary);
   font-size: 17px; cursor: pointer;
   transition: all 0.15s;
 }
@@ -256,11 +300,11 @@ input, select, textarea {
 /* 品牌区（竖排：名 + 副标题） */
 .sidebar-brand {
   padding: 22px 18px 14px;
-  border-bottom: 1px solid rgba(255,255,255,0.06);
+  border-bottom: 1px solid var(--sidebar-border);
   flex-shrink: 0;
 }
 .sidebar-brand .brand-name {
-  color: #ffffff;
+  color: var(--sidebar-brand);
   font-weight: 700;
   font-size: 19px;
   letter-spacing: -0.3px;
@@ -309,8 +353,8 @@ input, select, textarea {
   background: var(--sidebar-active);
   color: #ffffff;
   font-weight: 600;
-  border-color: rgba(255,255,255,0.12);
-  box-shadow: 0 4px 12px rgba(0,0,0,0.22);
+  border-color: rgba(255,255,255,0.2);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.25), 0 4px 12px rgba(15, 23, 42, 0.18);
 }
 .nav-cell .nav-cell-ico {
   font-size: 19px;
@@ -335,9 +379,8 @@ input, select, textarea {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 1px;
-  /* 2026-12-28：alpha 0.5 在 #1a1d2e 上合成出 #5d6677（2.9:1，不达 WCAG AA）；
-     0.78 合成 → 5.04:1。 */
-  color: rgba(160,174,192,0.78);
+  /* 2026-12-31：随侧边栏改浅色，改用实色 token（浅玻璃底上 ≥ 4.5:1） */
+  color: var(--sidebar-muted);
   font-weight: 600;
 }
 .nav-grid + .nav-section-label { padding-top: 20px; }
@@ -347,7 +390,7 @@ input, select, textarea {
 
 .sidebar-footer {
   padding: 8px 0 12px;
-  border-top: 1px solid rgba(255,255,255,0.06);
+  border-top: 1px solid var(--sidebar-border);
   flex-shrink: 0;
 }
 
@@ -355,6 +398,7 @@ input, select, textarea {
 .sidebar-tips {
   margin: 0 10px 10px;
   background: var(--sidebar-tips-bg);
+  border: 1px solid var(--sidebar-tips-border);
   border-radius: var(--radius-sm);
   padding: 10px 12px;
 }
@@ -399,10 +443,30 @@ input, select, textarea {
   background: var(--primary, #2d6cdf); color: #fff; border-color: var(--primary, #2d6cdf);
 }
 .sc-rebind.capturing::after { content: ''; }
+/* 后台热键未生效提示（如 macOS 未授权辅助功能/输入监控）：只在桌面壳且真的不可用时显示 */
+.shortcut-hint {
+  margin: 0 0 10px; padding: 8px 10px; border-radius: 8px;
+  background: var(--warning-light, #fdf3e3);
+  border: 1px solid var(--warning, #e8941a);
+  color: var(--warning-text, #9a5a06); font-size: 12px; line-height: 1.55;
+}
+.shortcut-hint code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+}
+/* 快捷键设置页（独立页面，2027-01-02）：行距放宽、hover 高亮，等宽显示组合键 */
+#page-shortcuts .shortcut-list { max-width: 640px; gap: 4px; }
+#page-shortcuts .shortcut-row { padding: 8px 10px; border-radius: 8px; }
+#page-shortcuts .shortcut-row:hover { background: var(--body-bg, #f4f6fb); }
+#page-shortcuts .shortcut-label { color: var(--text-primary, #2d3436); }
+#page-shortcuts code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+  padding: 1px 5px; border-radius: 4px;
+  background: var(--body-bg, #f4f6fb); border: 1px solid var(--border-color, #dce3ee);
+}
 .sidebar-version {
   margin: 4px 12px 0;
   /* 11px 是可读性下限：版本号/客户端标识是功能文字，不是装饰性微标签 */
-  color: rgba(160,174,192,0.7);
+  color: var(--sidebar-muted);
   font-size: 11px;
   letter-spacing: 0.3px;
 }
@@ -532,17 +596,20 @@ body.on-qc-page .topbar-heading { display: none; }
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 胶囊工具条（Revanto 签名动作） ---------- */
-/* 近黑药丸，承载质控页的主操作组。子按钮透明、hover 提亮；
-   主操作（运行质控）用白底反色，成为胶囊里的唯一亮点。 */
+/* ---------- 胶囊工具条（白底磨玻璃药丸） ---------- */
+/* 半透明白药丸 + blur + 高光描边，承载质控页的主操作组。子按钮透明、hover 提蓝；
+   主操作（运行质控）用品牌蓝实底，成为胶囊里的唯一亮点（暗色主题下仍是近黑底）。 */
 .tool-capsule {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 6px;
   background: var(--capsule-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: 1px solid var(--capsule-border);
   border-radius: 999px;
-  box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.55);
+  box-shadow: var(--glass-highlight), 0 10px 28px -14px rgba(15, 23, 42, 0.22);
   max-width: 100%;
   flex-wrap: wrap;
   row-gap: 4px;
@@ -567,25 +634,25 @@ body.on-qc-page .topbar-heading { display: none; }
 
 .tool-capsule .cap-btn:hover {
   background: var(--capsule-bg-hover);
-  color: #fff;
+  color: var(--capsule-text);
 }
 
 .tool-capsule .cap-btn:focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--capsule-focus);
   outline-offset: 1px;
 }
 
 .tool-capsule .cap-btn .ico { opacity: 0.85; }
 .tool-capsule .cap-btn:hover .ico { opacity: 1; }
 
-/* 主操作：胶囊内唯一反色按钮 */
+/* 主操作：胶囊内唯一实底按钮（品牌蓝，白字 4.9:1） */
 .tool-capsule .cap-btn.cap-primary {
-  background: #fff;
-  color: #111827;
+  background: var(--primary);
+  color: #ffffff;
 }
 .tool-capsule .cap-btn.cap-primary:hover {
-  background: #e5e7eb;
-  color: #111827;
+  background: #1e54c7;
+  color: #ffffff;
 }
 .tool-capsule .cap-btn.cap-primary .ico { opacity: 1; }
 
@@ -593,7 +660,7 @@ body.on-qc-page .topbar-heading { display: none; }
 .tool-capsule .cap-sep {
   width: 1px;
   height: 20px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--capsule-sep);
   margin: 0 4px;
   flex-shrink: 0;
 }
@@ -630,7 +697,7 @@ body.on-qc-page .topbar-heading { display: none; }
   width: 36px; height: 36px;
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  background: var(--body-bg); color: var(--text-secondary);
+  background: var(--chip-bg); color: var(--text-secondary);
   font-size: 16px; transition: all 0.2s;
   position: relative;
 }
@@ -648,7 +715,7 @@ body.on-qc-page .topbar-heading { display: none; }
   padding: 4px 10px 4px 4px; border-radius: 24px;
   cursor: pointer; transition: background 0.2s;
 }
-.user-dropdown:hover { background: var(--body-bg); }
+.user-dropdown:hover { background: var(--chip-bg); }
 .user-avatar {
   width: 34px; height: 34px; border-radius: 50%;
   background: linear-gradient(135deg, var(--primary, #2d6cdf), #1b4ba8);
@@ -738,7 +805,7 @@ body.on-qc-page .topbar-heading { display: none; }
   cursor: pointer;
   transition: all 0.15s;
 }
-.sev-filter:hover { background: var(--body-bg); color: var(--text-secondary); }
+.sev-filter:hover { background: var(--chip-bg); color: var(--text-secondary); }
 .sev-filter.active { background: var(--primary); border-color: var(--primary); color: #fff; }
 
 .card-header-action {
@@ -750,25 +817,27 @@ body.on-qc-page .topbar-heading { display: none; }
   transition: all 0.2s;
 }
 .card-header-action:hover {
-  background: var(--body-bg);
+  background: var(--chip-bg);
   color: var(--text-secondary);
 }
 
-/* 统计卡片（看板页） */
+/* 统计卡片（看板页）：白底磨玻璃 */
 .stat-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-bottom: 24px; }
 
 .stat-card {
-  background: var(--card-bg);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   border-radius: var(--radius-md);
   padding: 20px 22px;
-  box-shadow: var(--shadow-sm);
-  border: 1px solid var(--border-color);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  border: 1px solid var(--glass-border-soft);
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  transition: transform 0.2s, box-shadow 0.2s;
+  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
 }
-.stat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+.stat-card:hover { transform: translateY(-2px); box-shadow: var(--glass-highlight), var(--shadow-md); border-color: var(--glass-border); }
 
 .stat-value {
   font-size: 30px;
@@ -890,17 +959,19 @@ textarea.qc-textarea:focus {
   font-weight: 400;
 }
 
-/* 操作按钮条 */
+/* 操作按钮条：白底磨玻璃 */
 .action-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 14px 20px;
-  background: var(--card-bg);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  border: 1px solid var(--border-color);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  border: 1px solid var(--glass-border-soft);
 }
 
 .btn {
@@ -1140,6 +1211,26 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
   font-size: 11.5px;
   color: var(--text-muted);
   margin-top: 3px;
+}
+/* 规则依据（2027-01-02）：标准/文献条款，例「DB11/T 2505—2025 7.5.4(c)」 */
+.finding-basis {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  display: flex;
+  gap: 5px;
+  align-items: flex-start;
+}
+.finding-basis-tag {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 10.5px;
+  line-height: 1.6;
 }
 .finding-explain {
   margin-top: 4px;
@@ -1488,17 +1579,20 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 /* ============ 框选 OCR 模态 ============ */
 .modal-overlay {
   position: fixed; inset: 0; z-index: 1000;
-  background: rgba(8, 15, 30, 0.62);
+  background: var(--overlay-bg);
   display: flex; align-items: center; justify-content: center;
-  backdrop-filter: blur(2px);
+  backdrop-filter: blur(4px);
 }
+/* 模态卡：白底磨玻璃（此前 --bg-card 未定义 → 回退纯白） */
 .modal {
-  background: var(--bg-card, #ffffff);
-  border: 1px solid var(--border-color, #e3e8f0);
-  border-radius: var(--radius, 14px);
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
   width: min(880px, 94vw);
   max-height: 92vh; overflow: hidden;
-  box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+  box-shadow: var(--glass-highlight), 0 24px 60px rgba(15, 23, 42, 0.18);
   display: flex; flex-direction: column;
 }
 .modal-header {
@@ -1636,17 +1730,23 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 [data-theme="dark"] .cfg-textarea { background: #11182a; }
 [data-theme="dark"] .sample-report { background: #11182a; }
 
-/* ==================== 授权闸门（免登录 / 激活 / 试用） ==================== */
+/* ==================== 授权闸门（白底磨玻璃） ==================== */
 .gate {
   position: fixed; inset: 0; z-index: 9999;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(4px);
+  background: var(--overlay-bg); backdrop-filter: blur(4px);
 }
 .gate-card {
-  width: 420px; max-width: 92vw; background: #fff; border-radius: 16px;
-  padding: 28px 28px 24px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  width: 420px; max-width: 92vw;
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  padding: 28px 28px 24px;
+  box-shadow: var(--glass-highlight), 0 24px 60px rgba(15, 23, 42, 0.18);
 }
-[data-theme="dark"] .gate-card { background: #1b2236; }
+[data-theme="dark"] .gate-card { background: var(--glass-bg-strong); }
 .gate-brand { font-size: 18px; font-weight: 800; color: #2b6cb0; margin-bottom: 14px; text-align: center; }
 .gate-step h2 { font-size: 17px; margin: 0 0 10px; color: var(--text-primary); }
 .gate-disclaimer {
@@ -1688,13 +1788,16 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
 }
 .trial-banner.expired { background: #fff5f5; color: #c53030; border-color: #fed7d7; }
 
-/* 用户菜单 */
+/* 用户菜单：白底磨玻璃 */
 .user-menu {
   position: absolute; top: 46px; right: 0; width: 200px; z-index: 50;
-  background: #fff; border: 1px solid var(--border-color, #e3e8f0); border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16); padding: 8px; overflow: hidden;
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: 1px solid var(--glass-border-soft); border-radius: 12px;
+  box-shadow: var(--glass-highlight), 0 12px 32px rgba(15, 23, 42, 0.16); padding: 8px; overflow: hidden;
 }
-[data-theme="dark"] .user-menu { background: #1b2236; border-color: #2a3550; }
+[data-theme="dark"] .user-menu { background: var(--glass-bg-strong); border-color: var(--glass-border-soft); }
 .user-menu-info { padding: 8px 10px; border-bottom: 1px solid var(--border-color, #eef1f6); }
 .user-menu-info div:first-child { font-size: 14px; font-weight: 700; color: var(--text-primary); }
 .user-menu-sub { font-size: 11px; color: var(--text-muted); }
@@ -1703,7 +1806,7 @@ mark.anno-info { background: rgba(122, 134, 153, 0.14); color: var(--text-second
   display: block; width: 100%; text-align: left; border: none; background: transparent;
   padding: 8px 10px; border-radius: 8px; font-size: 13px; color: var(--text-primary); cursor: pointer;
 }
-.user-menu-item:hover { background: var(--bg-input, #f5f7fb); }
+.user-menu-item:hover { background: var(--chip-bg); }
 
 /* 设置页授权区 */
 .license-status { font-size: 13px; font-weight: 600; color: #2b6cb0; }

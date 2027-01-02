@@ -108,6 +108,10 @@ def _verify_password(pw: str, salt: str, stored: str) -> bool:
 # ── 密码强度策略 ────────────────────────────────────────────────────
 
 _MIN_PW_LEN = 8
+# 默认密码（2026-12-31 按用户要求）：新建账号 / 管理员重置 / 登录页改密时
+# 可直接使用 12345 作为初始密码。它是「方便起步」的默认值，不是强密码——
+# 科室正式使用前应到「用户管理」里逐人改掉。其余密码仍要求 ≥8 位 + 字母数字。
+DEFAULT_PASSWORD = "12345"
 _WEAK_PASSWORDS = {
     "12345678", "11111111", "00000000", "password", "passw0rd",
     "admin123", "admin1234", "qwerty123", "abc12345", "abc123456",
@@ -116,8 +120,10 @@ _WEAK_PASSWORDS = {
 
 def validate_password_strength(pw: str) -> tuple:
     """校验密码强度。返回 (ok, msg)。
-    规则：长度 ≥8、含字母和数字、不在常见弱密码清单。"""
+    规则：默认密码 12345 直接放行；其余密码长度 ≥8、含字母和数字、不在常见弱密码清单。"""
     pw = pw or ""
+    if pw == DEFAULT_PASSWORD:
+        return True, ""
     if len(pw) < _MIN_PW_LEN:
         return False, f"密码至少 {_MIN_PW_LEN} 位，当前 {len(pw)} 位"
     if pw.strip().lower() in _WEAK_PASSWORDS:

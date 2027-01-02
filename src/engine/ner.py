@@ -73,6 +73,10 @@ class ChineseRadiologyNER:
             _add(word, label, canon)
         for m in re.finditer(r"(\d+(?:\.\d+)?)\s*([A-Za-z°][A-Za-z°/0-9]*|\u00b0)", text):
             unit = m.group(2).lower()
+            # 2027-01-02 修复：BI-RADS 4a / Lung-RADS 4A 等 RADS 分类后缀不是单位，避免 R4 误报
+            if unit in ("a", "b", "c") and re.search(
+                    r"rads\s*$", text[max(0, m.start() - 12): m.start()], re.I):
+                continue
             # 2026-08-18 修复：① 单位首字符不允许 /（血压『120/80mmHg』不再被
             # 吞成 /80mmhg）；② VALID_UNITS 大写 HU 比对时先小写化（此前 CT 值
             # 『35HU』必误报 R4）。

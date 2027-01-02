@@ -33,7 +33,7 @@ INJECTION_SYSTEM = (
     "\"severity\": \"low|medium|high\", \"rationale\": <一句说明>}]}\n"
     "error_type 可选：R2-LATERALITY(左右混淆), R1-GENDER(性别矛盾), "
     "R8-TYPO(错别字), R5-CONSISTENCY(否定/矛盾), R12-SENTENCE(多余句), "
-    "R15-PRESENCE(遗漏), R22-QUAL(定性-尺寸矛盾)。"
+    "R15-PRESENCE(遗漏), R22-SIZE(定性-尺寸矛盾)。"
 )
 
 

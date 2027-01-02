@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>星衍AI放射质控</title>
-  <link rel="stylesheet" href="css/style.css?v=20261232" />
+  <link rel="stylesheet" href="css/style.css?v=20270106" />
 </head>
 <!-- on-qc-page：默认页即质控页，顶栏标题让位给内容区 hero 大标题（shell.switchPage 维护） -->
 <body class="on-qc-page">
@@ -393,7 +393,7 @@
       <div class="gate-form">
         <input id="gaEmpId" placeholder="工号（登录名）" autocomplete="username" />
         <input id="gaName" placeholder="姓名（可选）" />
-        <input id="gaPwd" type="password" placeholder="密码（至少 8 位，含字母和数字）" autocomplete="new-password" />
+        <input id="gaPwd" type="password" placeholder="密码（至少 8 位，或默认 12345）" autocomplete="new-password" />
         <input id="gaPwd2" type="password" placeholder="确认密码" autocomplete="new-password" />
       </div>
       <div class="gate-err" id="gaErr"></div>
@@ -407,8 +407,9 @@
       <h2>账号登录</h2>
       <div class="gate-form">
         <input id="glEmpId" placeholder="工号" autocomplete="username" />
-        <input id="glPwd" type="password" placeholder="密码" autocomplete="current-password" />
+        <input id="glPwd" type="password" placeholder="密码（默认 12345）" autocomplete="current-password" />
       </div>
+      <p class="gate-hint">新账号默认密码为 12345；正式使用前请到「用户管理」修改。</p>
       <div class="gate-err" id="glErr"></div>
       <div class="gate-actions">
         <button class="btn btn-primary btn-block" id="btnLogin" onclick="gateLogin()">登录</button>
@@ -481,6 +482,10 @@
       <div class="nav-cell" data-page="rules" onclick="switchPage('rules',this)">
         <span class="nav-cell-ico"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg></span>
         <span class="nav-cell-label">规则维护</span>
+      </div>
+      <div class="nav-cell" data-page="shortcuts" onclick="switchPage('shortcuts',this)">
+        <span class="nav-cell-ico"><svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg></span>
+        <span class="nav-cell-label">快捷键设置</span>
       </div>
     </div>
   </nav>
@@ -1011,7 +1016,10 @@
           <h3 style="font-size:18px;font-weight:700;">用户与权限管理</h3>
           <p style="font-size:13px;color:var(--text-secondary);margin-top:2px;">管理账号、角色（管理员/医生）、所属科室与密码；管理员可查看所有人的质控样本</p>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="addDepartment()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg> 添加科室</button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn btn-outline btn-sm" onclick="addDepartment()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg> 添加科室</button>
+          <button class="btn btn-primary btn-sm" onclick="openAddUser()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg> 添加用户</button>
+        </div>
       </div>
       <div class="card">
         <div class="card-body table-scroll" style="padding:0;">
@@ -1020,12 +1028,55 @@
               <tr><th>工号</th><th>姓名</th><th>状态</th><th>角色</th><th>科室</th><th>操作</th></tr>
             </thead>
             <tbody id="usersBody">
-              <tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:32px;">加载中...</td></tr>
+              <tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">加载中...</td></tr>
             </tbody>
           </table>
         </div>
       </div>
     </section>
+
+    <!-- 添加用户模态（2027-01-02 新增）：工号 / 姓名 / 角色 / 科室 / 初始密码 -->
+    <div class="modal-overlay" id="addUserModal" style="display:none;">
+      <div class="modal" style="max-width:460px" role="dialog" aria-modal="true" aria-labelledby="addUserTitle">
+        <div class="modal-header">
+          <h3 id="addUserTitle"><svg class="ico" aria-hidden="true"><use href="#i-users"/></svg> 添加用户</h3>
+          <button class="modal-close" aria-label="关闭" onclick="closeAddUser()"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="form-group">
+              <label>工号（登录名）<span style="color:var(--danger);">*</span></label>
+              <input id="addUserEmpId" placeholder="如 0602" autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label>姓名</label>
+              <input id="addUserName" placeholder="如 王医生" />
+            </div>
+            <div class="form-group">
+              <label>角色</label>
+              <select id="addUserRole">
+                <option value="doctor">医生</option>
+                <option value="admin">管理员</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>科室（可选）</label>
+              <select id="addUserDept"><option value="">-- 未分配 --</option></select>
+            </div>
+            <div class="form-group" style="grid-column:1 / -1;">
+              <label>初始密码</label>
+              <input id="addUserPwd" type="text" value="12345" placeholder="默认 12345（或 ≥8 位含字母和数字）" autocomplete="new-password" />
+              <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">默认 12345；用户首次登录后可在「用户管理」里重置，或让本人登录页改密。</div>
+            </div>
+          </div>
+          <div class="gate-err" id="addUserErr" style="margin-top:8px;"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-outline" onclick="closeAddUser()">取消</button>
+          <button class="btn btn-primary" id="btnAddUser" onclick="submitAddUser()">创建用户</button>
+        </div>
+      </div>
+    </div>
 
     <section class="page" id="page-audit">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
@@ -1127,9 +1178,9 @@
         </div>
         <div class="card-body table-scroll" style="padding:0;">
           <table class="data-table" id="rulesTable">
-            <thead><tr><th>规则ID</th><th>名称</th><th>分类</th><th>严重度</th><th>状态</th></tr></thead>
+            <thead><tr><th>规则ID</th><th>名称</th><th>分类</th><th>严重度</th><th>依据</th><th>状态</th></tr></thead>
             <tbody id="rulesBody">
-              <tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:32px;">加载中...</td></tr>
+              <tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">加载中...</td></tr>
             </tbody>
           </table>
         </div>
@@ -1263,6 +1314,57 @@
       </div>
     </section>
 
+    <!-- 快捷键设置页（2027-01-02 新增）：所有可自定义的功能快捷键集中在这里设置 -->
+    <section class="page" id="page-shortcuts">
+      <div class="card">
+        <div class="card-header">
+          <h3><span class="icon"><svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg></span> 快捷键设置</h3>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn btn-outline btn-sm" type="button" onclick="resetShortcuts()"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-reload"/></svg> 恢复默认</button>
+            <button class="btn btn-primary btn-sm" type="button" onclick="saveShortcutsPage()"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-save"/></svg> 保存快捷键</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <p style="font-size:13px;color:var(--text-secondary);margin:0 0 14px;line-height:1.7;">
+            为每个功能单独设置快捷键：点「重绑」后直接按下新的组合键（Esc 取消）。保存后立即生效；
+            桌面版还会同步到后台全局热键（焦点在其他窗口时也能触发）。
+          </p>
+          <div class="shortcut-hint" id="setHotkeyHint" style="display:none;"></div>
+          <div class="shortcut-list">
+            <div class="shortcut-row">
+              <span class="shortcut-label">运行质控</span>
+              <span class="sc-key" data-action="run_qc">Ctrl+Enter</span>
+              <button class="btn btn-outline btn-sm sc-rebind" data-action="run_qc" onclick="_startCapture('run_qc', this)">重绑</button>
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-label">存入样本库</span>
+              <span class="sc-key" data-action="save_sample">Ctrl+S</span>
+              <button class="btn btn-outline btn-sm sc-rebind" data-action="save_sample" onclick="_startCapture('save_sample', this)">重绑</button>
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-label">粘贴全文并分栏</span>
+              <span class="sc-key" data-action="paste_split">Ctrl+Shift+V</span>
+              <button class="btn btn-outline btn-sm sc-rebind" data-action="paste_split" onclick="_startCapture('paste_split', this)">重绑</button>
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-label">识别并质控（框选OCR）</span>
+              <span class="sc-key" data-action="ocr_capture">Ctrl+Shift+O</span>
+              <button class="btn btn-outline btn-sm sc-rebind" data-action="ocr_capture" onclick="_startCapture('ocr_capture', this)">重绑</button>
+            </div>
+            <div class="shortcut-row">
+              <span class="shortcut-label">明暗主题切换</span>
+              <span class="sc-key" data-action="toggle_theme">Ctrl+T</span>
+              <button class="btn btn-outline btn-sm sc-rebind" data-action="toggle_theme" onclick="_startCapture('toggle_theme', this)">重绑</button>
+            </div>
+          </div>
+          <div style="margin-top:16px;font-size:12px;color:var(--text-muted);line-height:1.9;">
+            · 固定按键：<code>Esc</code> 关闭最上层弹窗（质控页无弹窗时清空录入）；<code>Enter</code> 在登录 / 创建账号 / 解锁输入框里直接提交。<br/>
+            · 后台全局热键需要桌面版并获系统授权（macOS：系统设置 → 隐私与安全性 → 辅助功能 / 输入监控）；只在软件窗口里使用时无需授权。
+          </div>
+        </div>
+      </div>
+    </section>
+
   </main><!-- /content -->
 </div><!-- /main-area -->
 
@@ -1275,6 +1377,9 @@
     </div>
     <div class="modal-body">
       <div class="ocr-toolbar">
+        <select id="ocrCaptureSel" onchange="ocrChangeCaptureSource()" title="截屏来源：整屏（可选显示器）或只截某个窗口" style="max-width:230px;font-size:12px;padding:4px 6px;border-radius:8px;border:1px solid var(--border-color,#dce3ee);background:var(--bg-card,#fff);color:var(--text-primary,#2d3436);">
+          <option value="screen:">屏幕：主显示器</option>
+        </select>
         <button class="btn btn-primary btn-sm" onclick="ocrGrabScreen()"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg> 截取 PACS 画面</button>
         <button class="btn btn-outline btn-sm" onclick="document.getElementById('ocrFile').click()"><svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg> 选图片</button>
         <input type="file" id="ocrFile" accept="image/*" style="display:none" onchange="ocrLoadFile(event)" />
@@ -1390,30 +1495,11 @@
       </div>
 
       <div class="settings-section" style="margin-top:18px;">
-        <div class="settings-section-title"><svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg> 快捷键（点“重绑”后按下新组合键，Esc 取消；保存后后台热键同步生效）</div>
-        <div class="shortcut-list">
-          <div class="shortcut-row">
-            <span class="shortcut-label">运行质控</span>
-            <span class="sc-key" data-action="run_qc">Ctrl+Enter</span>
-            <button class="btn btn-outline btn-sm sc-rebind" data-action="run_qc" onclick="_startCapture('run_qc', this)">重绑</button>
-          </div>
-          <div class="shortcut-row">
-            <span class="shortcut-label">存入样本库</span>
-            <span class="sc-key" data-action="save_sample">Ctrl+S</span>
-            <button class="btn btn-outline btn-sm sc-rebind" data-action="save_sample" onclick="_startCapture('save_sample', this)">重绑</button>
-          </div>
-          <div class="shortcut-row">
-            <span class="shortcut-label">识别并质控（框选OCR）</span>
-            <span class="sc-key" data-action="ocr_capture">Ctrl+Shift+O</span>
-            <button class="btn btn-outline btn-sm sc-rebind" data-action="ocr_capture" onclick="_startCapture('ocr_capture', this)">重绑</button>
-          </div>
-          <div class="shortcut-row">
-            <span class="shortcut-label">明暗主题切换</span>
-            <span class="sc-key" data-action="toggle_theme">Ctrl+T</span>
-            <button class="btn btn-outline btn-sm sc-rebind" data-action="toggle_theme" onclick="_startCapture('toggle_theme', this)">重绑</button>
-          </div>
+        <div class="settings-section-title"><svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg> 快捷键</div>
+        <div style="font-size:13px;color:var(--text-secondary);display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          每个功能的快捷键已移到独立页面设置
+          <button class="btn btn-outline btn-sm" type="button" onclick="closeSettings(); gotoPage('shortcuts')"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-keyboard"/></svg> 打开快捷键设置</button>
         </div>
-        <button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="resetShortcuts()"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-reload"/></svg> 恢复默认快捷键</button>
       </div>
 
       <div class="settings-section" style="margin-top:18px;">
@@ -1613,6 +1699,6 @@
 
 <!-- M3E (Material 3 Expressive) 组件库：IIFE 经典脚本，产物由 tools/build_m3e_bundle.mjs 生成 -->
 <script src="js/vendor/m3e.bundle.js?v=20261128"></script>
-<script src="js/app.bundle.js?v=20261226"></script>
+<script src="js/app.bundle.js?v=20270108"></script>
 </body>
 </html>

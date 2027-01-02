@@ -117,12 +117,12 @@ def _engine_for(path: str):
     with _ENGINE_LOCK:
         eng = _EXTRA_ENGINES.get(path)
         if eng is None:
-            from urllib.parse import quote as _urlquote
             d = os.path.dirname(path)
             if d:
                 os.makedirs(d, exist_ok=True)
-            eng = db._make_engine(
-                "sqlite:///" + _urlquote(path.replace("\\", "/"), safe="/:"))
+            # 2026-12-31：同 server.db.sqlite_url_for_path —— quote() 的 %XX 不会被
+            # SQLAlchemy 解码，中文/空格路径会开到「编码后的字面目录」
+            eng = db._make_engine(db.sqlite_url_for_path(path))
             _EXTRA_ENGINES[path] = eng
         return eng
 
@@ -166,6 +166,11 @@ def _upgrade_legacy_samples(conn) -> None:
     for _col in ("laterality", "dept_id"):
         if _col not in cols:
             conn.exec_driver_sql(f"ALTER TABLE samples ADD COLUMN {_col} TEXT")
+    # 2027-01-02：补 source / ocr_confidence（OCR 来源与置信度追溯）
+    _extra_cols = {"source": "TEXT", "ocr_confidence": "REAL"}
+    for _col, _typ in _extra_cols.items():
+        if _col not in cols:
+            conn.exec_driver_sql(f"ALTER TABLE samples ADD COLUMN {_col} {_typ}")
     if cols.get("user_id") == "INTEGER":
         _rebuild_samples_user_id_text(conn)
     conn.exec_driver_sql(
@@ -388,7 +393,8 @@ def migrate_legacy_samples() -> None:
 
 def save_sample(report: str, meta: dict, findings: list, scores: dict,
                 path: str = None, anonymize: bool = False,
-                user_id: str = None, dept_id: str = None) -> int:
+                user_id: str = None, dept_id: str = None,
+                source: str = "", ocr_confidence: float = None) -> int:
     m = dict(meta)
     if anonymize:
         m["patient"] = "已脱敏"   # 入库时剥离患者姓名，降低隐私合规风险
@@ -406,6 +412,9 @@ def save_sample(report: str, meta: dict, findings: list, scores: dict,
             report_text=report,
             findings_json=json.dumps([f.__dict__ for f in findings], ensure_ascii=False),
             scores_json=json.dumps(scores, ensure_ascii=False),
+            source=(source or "").strip()[:32],
+            ocr_confidence=(round(float(ocr_confidence), 4)
+                            if isinstance(ocr_confidence, (int, float)) else None),
         )
         sess.add(obj)
         sess.flush()

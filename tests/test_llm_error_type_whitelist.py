@@ -94,3 +94,41 @@ def test_whitelist_covers_engine_rule_ids():
         f"  {missing}\n"
         "  请把新规则号加进 src/llm_qc.ALLOWED_LLM_ERROR_TYPES。"
     )
+
+
+def test_legacy_llm_engine_whitelist_covers_engine_rule_ids():
+    """旧 LLM 引擎的 ALLOWED_RULE_IDS 必须覆盖现行引擎规则号（2027-01-02）。
+
+    此前只写到 R22-UNIT → QC_ENGINE=api/local 时，模型返回的 R27–R47 或合并后的
+    现行规则号会被 parse_llm_findings 静默丢弃。同时旧号（合并/下线）应放行兼容。
+    """
+    import re
+
+    engine_dir = os.path.join(_ROOT, "src", "engine")
+    pattern = re.compile(r'"((?:R\d+|L1)-[A-Z][A-Z0-9-]*)"')
+    found: set[str] = set()
+    for name in os.listdir(engine_dir):
+        if name.endswith(".py"):
+            with open(os.path.join(engine_dir, name), encoding="utf-8") as f:
+                found.update(pattern.findall(f.read()))
+    assert found, "未从 engine 源码中抽取到规则号"
+
+    src_dir = os.path.join(_ROOT, "src")
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+    env_before = dict(os.environ)
+    try:
+        import llm_engine
+    finally:
+        # llm_engine import 时会 _load_env()，还原环境避免污染其它测试
+        for k in set(os.environ) - set(env_before):
+            del os.environ[k]
+        os.environ.update(env_before)
+
+    assert set(found) <= set(llm_engine.CANONICAL_RULE_IDS), (
+        "CANONICAL_RULE_IDS 与引擎规则号漂移："
+        f"{sorted(set(found) - set(llm_engine.CANONICAL_RULE_IDS))}"
+    )
+    # 旧号兼容仍然保留
+    assert {"R22-UNIT", "R22-QUAL", "R44-RADS-MISSING", "R45-RADS-ACTION"} <= set(
+        llm_engine._LEGACY_COMPAT_RULE_IDS)

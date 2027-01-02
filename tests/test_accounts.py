@@ -38,6 +38,30 @@ class TestAccounts(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("8", msg)
 
+    def test_default_password_12345_accepted(self):
+        """默认密码 12345（2026-12-31 用户要求）：创建 / 重置 / 登录 / 改密都放行。"""
+        self.assertEqual(accounts.validate_password_strength("12345"), (True, ""))
+        ok, msg = accounts.create_account("1005", "12345", "默认密码")
+        self.assertTrue(ok, msg)
+        self.assertTrue(accounts.verify_account("1005", "12345"))
+        self.assertFalse(accounts.verify_account("1005", "12346"))
+        # 管理员重置为默认密码
+        ok, msg = accounts.reset_password("1005", "12345")
+        self.assertTrue(ok, msg)
+        # 其他短密码仍按 ≥8 + 字母数字拒绝（默认密码是唯一例外）
+        ok, msg = accounts.reset_password("1005", "1234")
+        self.assertFalse(ok)
+        self.assertIn("8", msg)
+        ok, msg = accounts.reset_password("1005", "abcdefgh")
+        self.assertFalse(ok)
+        self.assertIn("数字", msg)
+        ok, msg = accounts.reset_password("1005", "98765432")
+        self.assertFalse(ok)
+        self.assertIn("字母", msg)
+        ok, msg = accounts.reset_password("1005", "12345678")
+        self.assertFalse(ok)
+        self.assertIn("弱密码", msg)
+
     def test_empty_emp_id(self):
         ok, msg = accounts.create_account("   ", "secret123")
         self.assertFalse(ok)

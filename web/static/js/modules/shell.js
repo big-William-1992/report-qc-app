@@ -1,4 +1,4 @@
-import { toast, confirmAction, escapeHtml, APP_SETTINGS, AUTH, PAGE_TITLES } from "./core.js";
+import { toast, confirmAction, escapeHtml, APP_SETTINGS, AUTH, PAGE_TITLES, DEFAULT_PASSWORD } from "./core.js";
 
 // 严重度元数据：图标 + 文字（色盲可用）
 const SEV_META = {
@@ -48,6 +48,11 @@ function switchPage(pageName, navEl) {
   if (pageName === 'rules') { loadRules(); loadRulesConfig(true); }
   if (pageName === 'queue') loadQueue();
   if (pageName === 'users') loadUsers();
+  if (pageName === 'shortcuts') {   // 快捷键设置页：渲染当前配置 + 查询后台热键授权状态
+    if (typeof renderShortcuts === 'function') renderShortcuts();
+    if (typeof updateShortcutHints === 'function') updateShortcutHints();
+    if (typeof refreshHotkeyHint === 'function') refreshHotkeyHint(false);
+  }
   if (pageName === 'ris') loadRisPage();  // 数据接入页加载
   if (pageName === 'feedback') loadFeedback();  // 反馈审核页加载
   if (pageName === 'audit') loadAudit();  // 审计日志页加载
@@ -156,8 +161,8 @@ async function changeUserDept(empId, deptId) {
 }
 
 async function resetUserPwd(empId) {
-  const pw = prompt('输入新密码（至少 8 位，且需含字母和数字）：');
-  if (!pw || pw.length < 8) { toast('密码至少 8 位，且需含字母和数字', 'error'); return; }
+  const pw = prompt('输入新密码（至少 8 位，或使用默认密码 12345）：');
+  if (!pw || (pw !== DEFAULT_PASSWORD && pw.length < 8)) { toast('密码至少 8 位（或使用默认密码 12345）', 'error'); return; }
   const res = await apiFetch('/api/v1/accounts/' + encodeURIComponent(empId) + '/password', {
     method: 'POST', body: JSON.stringify({ password: pw })
   });
@@ -175,6 +180,88 @@ async function addDepartment() {
   toast(d.ok ? '科室已创建' : ('失败：' + (d.message || '')), d.ok ? 'success' : 'error');
   if (d.ok) loadUsers();
 }
+
+// ==================== 添加用户（2027-01-02 新增） ====================
+// 工号（登录名）/ 姓名 / 角色 / 科室 / 初始密码（默认 12345）。管理员专属入口。
+async function openAddUser() {
+  const errEl = document.getElementById('addUserErr');
+  if (errEl) errEl.textContent = '';
+  const empEl = document.getElementById('addUserEmpId');
+  const nameEl = document.getElementById('addUserName');
+  const roleEl = document.getElementById('addUserRole');
+  const pwdEl = document.getElementById('addUserPwd');
+  if (empEl) empEl.value = '';
+  if (nameEl) nameEl.value = '';
+  if (roleEl) roleEl.value = 'doctor';
+  if (pwdEl) pwdEl.value = DEFAULT_PASSWORD;
+  // 科室下拉：每次打开都拉最新列表（可能刚新增过科室）
+  const deptEl = document.getElementById('addUserDept');
+  if (deptEl) {
+    deptEl.innerHTML = '<option value="">-- 未分配 --</option>';
+    try {
+      const r = await apiFetch('/api/v1/departments');
+      const d = await r.json();
+      (d.data || []).forEach(dp => {
+        const o = document.createElement('option');
+        o.value = String(dp.id);
+        o.textContent = dp.name;
+        deptEl.appendChild(o);
+      });
+    } catch (e) { /* 科室列表拉不到也能建用户（科室留空） */ }
+  }
+  const modal = document.getElementById('addUserModal');
+  if (modal) modal.style.display = 'flex';
+  if (empEl) empEl.focus();
+}
+
+function closeAddUser() {
+  const modal = document.getElementById('addUserModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function submitAddUser() {
+  const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  const empId = (val('addUserEmpId') || '').trim();
+  const name = (val('addUserName') || '').trim();
+  const role = val('addUserRole') || 'doctor';
+  const deptRaw = val('addUserDept');
+  const deptId = deptRaw ? parseInt(deptRaw, 10) : null;
+  const pwd = val('addUserPwd') || '';
+  const errEl = document.getElementById('addUserErr');
+  const showErr = m => { if (errEl) errEl.textContent = m || ''; };
+  showErr('');
+  if (!empId) { showErr('请填写工号（登录名）'); return; }
+  if (!pwd) { showErr('请填写初始密码（默认 12345）'); return; }
+  if (pwd !== DEFAULT_PASSWORD && pwd.length < 8) {
+    showErr('密码至少 8 位（或使用默认密码 12345）'); return;
+  }
+  const btn = document.getElementById('btnAddUser');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch('/api/v1/accounts', {
+      method: 'POST',
+      body: JSON.stringify({ emp_id: empId, password: pwd, name, role, dept_id: deptId })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '创建失败');
+    closeAddUser();
+    toast('用户已创建：' + empId, 'success');
+    loadUsers();
+  } catch (e) {
+    showErr(e.message || '创建失败');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// 添加用户模态内回车即提交（与登录闸门一致；IME 选词回车不提交）
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+  const modal = document.getElementById('addUserModal');
+  if (!modal || getComputedStyle(modal).display === 'none') return;
+  const t = e.target;
+  if (t && t.tagName === 'INPUT') { e.preventDefault(); submitAddUser(); }
+});
 
 // ==================== 审计日志 ====================
 let AUTH_PAGE = 1;
@@ -233,6 +320,6 @@ function gotoPage(pageName) {
   switchPage(pageName, document.querySelector(`.nav-cell[data-page="${pageName}"]`));
 }
 
-export { SEV_META, switchPage, gotoPage, loadUsers, loadAudit };
+export { SEV_META, switchPage, gotoPage, loadUsers, openAddUser, closeAddUser, submitAddUser, loadAudit };
 
-Object.assign(window, { switchPage, closeSidebar, toggleSidebar, loadUsers, changeUserRole, changeUserDept, toggleUserDisabled, resetUserPwd, addDepartment, loadAudit, gotoPage });
+Object.assign(window, { switchPage, closeSidebar, toggleSidebar, loadUsers, changeUserRole, changeUserDept, toggleUserDisabled, resetUserPwd, addDepartment, openAddUser, closeAddUser, submitAddUser, loadAudit, gotoPage });

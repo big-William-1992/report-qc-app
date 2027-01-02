@@ -53,10 +53,11 @@ router = APIRouter(tags=["screen"])
 @router.post("/api/v1/screen/capture")
 def screen_capture(emp: str = Depends(require_emp_local),
                    _lic: bool = Depends(require_license_active)):
-    """抓取整屏，返回缩略图 base64（原图缓存于服务端供后续高精度裁剪）。"""
+    """按当前「截屏来源」抓取（主屏/指定显示器/指定窗口），返回缩略图 base64。"""
     try:
         with OCR_LOCK:
-            img = _grab_fullscreen()
+            _cap = load_ocr_config().get("capture") or {}
+            img = _grab_fullscreen(_cap)
             remember_shot(img)
     except Exception as exc:
         # 2026-09-30：抓屏失败必须**服务端留痕**——医生只会说"点了没反应/识别不了"，
@@ -71,22 +72,106 @@ def screen_capture(emp: str = Depends(require_emp_local),
         "width": img.width, "height": img.height,
         "thumb_width": thumb.width, "thumb_height": thumb.height,
         "ts": SHOT["ts"],
+        "capture": _cap,
     })
+
+
+@router.get("/api/v1/screen/sources")
+def screen_sources_get(emp: str = Depends(require_emp_local)):
+    """可选截屏来源：显示器列表 + 可见窗口列表 + 当前选择（2027-01-02）。
+
+    窗口列表在 macOS 无「屏幕录制」权限时拿不到窗口标题（只有应用名），
+    仍可按应用名选择；列表为空不阻塞（仍可选显示器）。
+    """
+    try:
+        import screen_capture
+    except ImportError:
+        try:
+            from .. import screen_capture   # pragma: no cover
+        except Exception:                  # silent-except-ok: 无采集模块时返回空列表
+            screen_capture = None
+    displays, windows = [], []
+    if screen_capture is not None:
+        try:
+            displays = screen_capture.list_displays()
+        except Exception:  # silent-except-ok: 枚举显示器失败不应阻断设置页
+            displays = []
+        try:
+            windows = screen_capture.list_windows()
+        except Exception:  # silent-except-ok: 枚举窗口失败不应阻断设置页
+            windows = []
+    cfg = load_ocr_config()
+    cap = cfg.get("capture") or {"mode": "screen", "display_id": None}
+    return _envelope(True, "OK", {"displays": displays, "windows": windows,
+                                  "capture": cap})
+
+
+@router.put("/api/v1/screen/capture-source")
+def screen_capture_source_put(req: Dict[str, Any], emp: str = Depends(require_emp_local)):
+    """保存截屏来源（mode=screen/window + display_id/window_id + label）。"""
+    mode = str((req or {}).get("mode") or "screen").lower()
+    if mode not in ("screen", "window"):
+        raise HTTPException(400, "mode 只能是 screen 或 window")
+    cap: Dict[str, Any] = {"mode": mode, "display_id": None, "window_id": None,
+                           "label": str((req or {}).get("label") or "")[:120]}
+    if mode == "window":
+        wid = str((req or {}).get("window_id") or "").strip()
+        if not wid:
+            raise HTTPException(400, "窗口模式需提供 window_id")
+        cap["window_id"] = wid[:64]
+    else:
+        did = (req or {}).get("display_id")
+        if did not in (None, ""):
+            try:
+                cap["display_id"] = int(did)
+            except (TypeError, ValueError):
+                raise HTTPException(400, "display_id 非法")
+    cfg = load_ocr_config()
+    cfg["capture"] = cap
+    try:
+        save_ocr_config(cfg)
+    except Exception as exc:
+        raise HTTPException(500, f"截屏来源配置写入失败：{type(exc).__name__}")
+    # 来源变了 → 缓存的整屏原图/区域识别缓存全部失效
+    SHOT["img"], SHOT["w"], SHOT["h"], SHOT["ts"] = None, 0, 0, 0.0
+    OCR_CACHE.clear()
+    return _envelope(True, "OK", {"capture": cap}, "截屏来源已保存")
+
+
+def _overall_confidence(region_confs: Dict[str, dict], fallback: dict = None) -> dict:
+    """汇总各区置信度（按行数加权平均；动态模式直接采用整块识别结果）。"""
+    if fallback:
+        return fallback
+    vals = [c for c in (region_confs or {}).values()
+            if isinstance(c, dict) and c.get("total_lines")]
+    if not vals:
+        return {"avg": 0.0, "min": 0.0, "low_lines": 0, "total_lines": 0,
+                "gate": ocr_provider.OCR_CONF_GATE, "confident": False}
+    total = sum(int(c.get("total_lines") or 0) for c in vals)
+    avg = round(sum(float(c.get("avg") or 0) * int(c.get("total_lines") or 0)
+                    for c in vals) / max(1, total), 4)
+    low = sum(int(c.get("low_lines") or 0) for c in vals)
+    mn = min(float(c.get("min") or 0) for c in vals)
+    gate = ocr_provider.OCR_CONF_GATE
+    confident = bool(total > 0 and avg >= gate and (low / max(1, total)) <= 0.35)
+    return {"avg": avg, "min": round(mn, 4), "low_lines": low,
+            "total_lines": total, "gate": gate, "confident": confident}
 
 
 @router.post("/api/v1/screen/ocr")
 def screen_ocr(req: ScreenOCRReq, emp: str = Depends(require_emp_local),
                _lic: bool = Depends(require_license_active)):
-    """按比例框在缓存的整屏原图上裁剪并 OCR，返回三区文本 + 结构化 meta。"""
+    """按比例框在缓存的屏幕/窗口原图上裁剪并 OCR，返回三区文本 + meta + 置信度。"""
     ok, why = ocr_provider.availability()
     if not ok:
         return JSONResponse(status_code=503,
                             content=_envelope(False, "OCR_UNAVAILABLE", None, why))
     img = SHOT.get("img")
+    _cap = load_ocr_config().get("capture") or {}
     with OCR_LOCK:
         if req.refresh or img is None:
             try:
-                img = _grab_fullscreen()
+                img = _grab_fullscreen(_cap)
                 remember_shot(img)
             except Exception as exc:
                 _lg(__name__)      # 同上：抓屏失败要留痕
@@ -96,6 +181,8 @@ def screen_ocr(req: ScreenOCRReq, emp: str = Depends(require_emp_local),
         W, H = img.width, img.height
         texts: Dict[str, str] = {}
         errors: Dict[str, str] = {}
+        region_confs: Dict[str, dict] = {}
+        dynamic_conf: dict = None
 
         if req.dynamic:
             # ---- 动态语义识别：先按三区外接矩形裁剪（限定报告区），
@@ -114,8 +201,12 @@ def screen_ocr(req: ScreenOCRReq, emp: str = Depends(require_emp_local),
                 y1 = max(y0 + 1, min(H, int((dr.y + dr.h) * H)))
                 ocr_img = img.crop((x0, y0, x1, y1))
             try:
-                full = ocr_provider.ocr_image(ocr_img) or ""
+                det = ocr_provider.ocr_image_detailed(ocr_img)
+                full = det.get("text") or ""
+                dynamic_conf = det.get("confidence")
                 texts, errors = engine.split_dynamic(full)
+                if dynamic_conf:
+                    region_confs = {k: dynamic_conf for k in ("basic", "findings", "impression")}
             except Exception as exc:
                 errors["_dynamic"] = type(exc).__name__
         else:
@@ -132,13 +223,17 @@ def screen_ocr(req: ScreenOCRReq, emp: str = Depends(require_emp_local),
                 except Exception:
                     sig = None
                 cached = OCR_CACHE.get(role)
-                if cached and cached.get("sig") == sig:
+                if cached and cached.get("sig") == sig and cached.get("confidence"):
                     texts[role] = cached.get("text") or ""
+                    region_confs[role] = cached.get("confidence")
                     continue
                 try:
-                    txt = ocr_provider.ocr_image(crop) or ""
+                    det = ocr_provider.ocr_image_detailed(crop)
+                    txt = det.get("text") or ""
+                    conf = det.get("confidence") or {}
                     texts[role] = txt
-                    OCR_CACHE[role] = {"sig": sig, "text": txt}
+                    region_confs[role] = conf
+                    OCR_CACHE[role] = {"sig": sig, "text": txt, "confidence": conf}
                     if len(OCR_CACHE) > OCR_CACHE_MAX:
                         OCR_CACHE.pop(next(iter(OCR_CACHE)))
                 except Exception as exc:
@@ -154,7 +249,11 @@ def screen_ocr(req: ScreenOCRReq, emp: str = Depends(require_emp_local),
             meta = engine.extract_meta(texts.get("basic", ""))
         except Exception:
             meta = {}
-    return _envelope(True, "OK", {"texts": texts, "meta": meta, "errors": errors})
+    overall = _overall_confidence(region_confs, dynamic_conf)
+    return _envelope(True, "OK", {
+        "texts": texts, "meta": meta, "errors": errors,
+        "confidence": {"overall": overall, "regions": region_confs},
+    })
 
 
 @router.get("/api/v1/screen/regions")

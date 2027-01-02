@@ -1,16 +1,35 @@
 import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, setVal, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
 import { SEV_META } from "./shell.js";
 
+// ==================== 录入来源 / OCR 置信度（2027-01-02） ====================
+// 给入库样本打「来源」标记（manual/paste/clipboard/ocr_screen/ocr_file/sample…），
+// OCR 来源附带整体平均置信度。目的：区分「报告本身的错」与「OCR 识别引入的错」，
+// 后续统计/复核可过滤，不再把 OCR 错字混成报告质量缺陷。
+let _reportSource = 'manual';
+let _reportOcrConfidence = null;
+function setReportSource(src, conf = null) {
+  _reportSource = String(src || 'manual');
+  _reportOcrConfidence = (typeof conf === 'number' && isFinite(conf)) ? conf : null;
+}
+function getReportSource() {
+  return { source: _reportSource, ocr_confidence: _reportOcrConfidence };
+}
+
 // ==================== 字数统计 ====================
 // 用户一旦手动编辑（input 事件），内容就不再是「剪贴板自动分栏」的产物，
 // 必须清掉 fromClip 标记，否则后续剪贴板报告会覆盖掉用户改过的内容。
+// 同时更新来源：OCR 内容被人工改过 → ocr_*_edited；其它情况回归 manual。
 document.getElementById('findingsText').addEventListener('input', function() {
   document.getElementById('findingsCount').textContent = this.value.length + ' 字';
   delete this.dataset.fromClip;
+  if (_reportSource.indexOf('ocr') === 0) _reportSource += '_edited';
+  else _reportSource = 'manual';
 });
 document.getElementById('impressionText').addEventListener('input', function() {
   document.getElementById('impressionCount').textContent = this.value.length + ' 字';
   delete this.dataset.fromClip;
+  if (_reportSource.indexOf('ocr') === 0) _reportSource += '_edited';
+  else _reportSource = 'manual';
 });
 
 // hero 元信息摘要：表单一改就同步（2026-12-26 Revanto 重构）
@@ -344,6 +363,7 @@ function _renderFindingList() {
         <div class="finding-explain-detail">${escapeHtml(explainItems.slice(1).join('\n'))}</div>
       </details>` : ''}
     </div>` : '';
+    const basisLine = f.basis ? `<div class="finding-basis"><span class="finding-basis-tag">依据</span><span>${escapeHtml(f.basis)}</span></div>` : '';
     return `
     <li class="finding-item">
       <span class="severity-dot ${f.severity}"></span>
@@ -351,6 +371,7 @@ function _renderFindingList() {
       <div>
         <div class="finding-text ${m.cls}">${escapeHtml(f.message)}</div>
         <div class="finding-meta">${f.rule_id} · ${escapeHtml(f.category || '')}${fixBtns}</div>
+        ${basisLine}
         ${explainLine}
       </div>
     </li>`;
@@ -477,6 +498,8 @@ async function saveToLibrary() {
         },
         anonymize: !!APP_SETTINGS.anonymize,
         user_id:   (document.getElementById('mUser') || {}).value || APP_SETTINGS.emp_id,
+        source:    getReportSource().source,
+        ocr_confidence: getReportSource().ocr_confidence,
       })
     });
     const data = await res.json();
@@ -546,6 +569,7 @@ async function pasteAndSplit() {
     _fillFromText(findings, impression);
     // 用户主动点按钮 → 不做手打保护，但 meta 同样要回填（否则 R1/R3/R6/R18/R21 全是漏的）
     await _fillMetaFromReport(full, findings, impression);
+    setReportSource('paste');
     toast('已自动分栏：影像描述 ' + findings.length + ' 字 / 影像诊断 ' + impression.length + ' 字', 'success');
     // 自动执行质控
     setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
@@ -689,6 +713,7 @@ async function onClipboardCopy(text) {
   // 本地 127.0.0.1 往返 + 0.5ms 抽取，延迟在 50ms 内，感知不到。
   _fillFromText(findings, impression);
   await _fillMetaFromReport(text, findings, impression);   // 失败内部吞掉，不阻断
+  setReportSource('clipboard');
   toast('检测到剪贴板新报告，已分栏填入并质控', 'success');
   // 闸门 3：按设置决定是否「打断」当前操作（默认开，批量复制时可关）。
   // 关掉时既不改页面也不抢焦点——医生还在 PACS 或设置页，结果在后台出，
@@ -763,6 +788,6 @@ function syncClipWatchUI() {
   } catch (e) { /* 忽略 */ }
 }
 
-export { effectiveLaterality, splitReportSections, runQC, saveToLibrary, _qcAllFindings, isReportLike, _fillFromText, _qcInputsDirty };
+export { effectiveLaterality, splitReportSections, runQC, saveToLibrary, _qcAllFindings, isReportLike, _fillFromText, _qcInputsDirty, setReportSource, getReportSource };
 
 Object.assign(window, { runQC, clearInput, pasteAndSplit, saveToLibrary, showQcTab, setSevFilter, toggleClipWatch, toggleClipWatchFocus, syncClipWatchUI, onClipboardCopy });

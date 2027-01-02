@@ -57,9 +57,15 @@
 
 ## 5. 密码策略变更后要同步更新测试
 
-`src/accounts.py` 密码长度要求改动后（6→8 位），以下测试断言需要同步：
+`src/accounts.py` 密码长度要求改动后（6→8 位；2026-12-31 起默认密码 `12345` 是唯一例外），以下测试断言需要同步：
 - `tests/test_accounts.py::TestAccounts::test_password_min_length`
+- `tests/test_accounts.py::TestAccounts::test_default_password_12345_accepted`
 - `tests/test_auth_security.py::TestPasswordPolicy::test_min_password_length`
+- `tests/test_account_lifecycle.py::test_password_min_length_is_eight`
+
+默认密码 `12345` 只在 `src/accounts.py::DEFAULT_PASSWORD` 定义一处；前端 `core.js::DEFAULT_PASSWORD` 必须与之一致，
+三处前端校验（`auth.js` gateCreate/gateChangePwd、`shell.js` resetUserPwd）和 `server/routes/route_accounts.py`
+都走它——**不要再在各路由里手写 `len(pw) < 8` 的前置拦截**（曾因路由拦截把 12345 挡在外面）。
 
 ## 6. GitHub 推送
 
@@ -253,3 +259,22 @@ PR 触发，之前 PR 上根本跑不到打包与装机测试）。`publish` / `
 - 涉及"免费/开源/可再分发"的对外文案改动前，先读 `LICENSE-HISTORY.md` 与
   `docs/LICENSE_OPTIONS.md`；非商业免费 ≠ 可自由商用。
 - 商业许可（订购协议）的正式条款仍需律师定稿（见 `docs/OPEN_DECISIONS.md` D2 备注）。
+
+## 16. 新增/修改规则号的 5 处同步（2027-01-02 实例：R27–R34）
+
+新增一条规则不是只写一个 `_rNN_*` 方法，以下 5 处缺一不可：
+
+1. `src/engine/rules_*.py`：实现 `_rNN_xxx`，`Finding` 用完整 rule_id（如 `R27-DENSITY`）；合并旧号时把方法内所有 `Finding` 的 rule_id 改成 canonical，并在 `rule_sources.py` 删除旧键、合并依据文案（旧号可留在 `llm_qc.py::ALLOWED_LLM_ERROR_TYPES` 做兼容，但不得再出现在规则清单/引擎产出里）。
+2. `src/engine/engine_core.py::RuleEngine.run()`：在流水线里调用；可选规则挂 `rules_config` 开关
+   （R27–R34 总开关 `enable_standard_rules`，默认开）。
+3. `src/engine/rule_sources.py::RULE_BASIS`：写「依据」条款（标准编号 + 条款号）。质控结果卡片、
+   规则维护页、Word/PDF 报告单都显示它；漏写则该规则显示空白。
+4. `src/llm_qc.py::ALLOWED_LLM_ERROR_TYPES`：补登规则号。`tests/test_llm_error_type_whitelist.py`
+   会扫描 `src/engine/*.py` 里所有规则号，漏了必红；LLM 返回同名 error_type 也会被当幻觉丢弃。
+5. `server/routes/route_qc.py::qc_rules_get()` 的 `rule_meta`：补 `rule_id/name/category/severity/enabled`
+   （人工同步，漏了规则维护页看不到；2027-01 已补齐 R26 与 R27–R34，并从 `RULE_BASIS` 自动注入 `basis`）。
+
+标准词表（密度分度/强化分度/空泛建议/诊断术语等）放 `assets/rules_config.json → standard_terms`，
+同时在 `rule_sources.DEFAULT_STANDARD_TERMS` 与 `config_store.default_rules_config()` 给出厂默认；
+`load_rules_config` 按 key 合并默认值（用户已改的列表保留）。规则来源与证据文档：
+`docs/质控规则来源与证据.md` —— 新增规则时同步补「规则总表」与该规则的正反例。

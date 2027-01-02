@@ -445,25 +445,43 @@ async function loadRules() {
 
     const tbody = document.getElementById('rulesBody');
     if (!rules.length) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:32px;">无规则数据</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">无规则数据</td></tr>';
       return;
     }
 
     tbody.innerHTML = rules.map(r => {
-      // 仅三档真开关（R16/R19/R22-SIZE-MISSING）可显示启用/禁用；其余规则引擎恒定启用，
-      // 显示"内置"避免暗示用户可关闭（旧实现恒显示"启用"，是假开关）。
+      // 仅三档真开关（R16/R19/R22-SIZE-MISSING 等 configurable）可显示启用/禁用；
+      // 其余规则引擎恒定启用，显示"内置"避免暗示用户可关闭（旧实现恒显示"启用"，是假开关）。
       let status;
       if (r.configurable) {
         status = `<span class="tag ${r.enabled !== false ? 'success' : 'warning'}">${r.enabled !== false ? '启用' : '禁用'}</span>`;
       } else {
         status = '<span class="tag info" title="该规则由引擎恒定执行，不可单独关闭">内置</span>';
       }
+      // 子开关（2027-01-02）：合并后的规则（R27-DENSITY / R22-SIZE-MISSING）有独立
+      // 子开关，整条规则显示「启用/内置」但子项可能默认关闭，需在状态列标出
+      if (Array.isArray(r.sub_switches) && r.sub_switches.length) {
+        const subHtml = r.sub_switches.map(s =>
+          `${escapeHtml(s.label || s.key || '')}：${s.enabled ? '开' : '关'}`).join('<br>');
+        status += `<div style="font-size:11px;color:var(--text-muted);margin-top:4px;line-height:1.5;">${subHtml}</div>`;
+      }
+      // 依据（2027-01-02）：标准/文献条款，便于医院评审逐条引用
+      const basis = r.basis
+        ? `<span title="${escapeHtml(r.basis)}">${escapeHtml(r.basis.length > 42 ? r.basis.slice(0, 42) + '…' : r.basis)}</span>`
+        : '<span style="color:var(--text-muted);">--</span>';
+      // 分类：合并规则可能同时覆盖两个维度（如 R22-SIZE 并入原 R22-QUAL 的准确性）
+      const cats = [r.category].concat(Array.isArray(r.extra_categories) ? r.extra_categories : [])
+        .filter(Boolean);
+      const catHtml = cats.length
+        ? cats.map(c => `<span class="tag info">${escapeHtml(c)}</span>`).join(' ')
+        : '--';
       return `
       <tr>
         <td style="font-family:monospace;font-size:12px;">${r.rule_id||'--'}</td>
         <td>${r.name||'--'}</td>
-        <td><span class="tag info">${r.category||'--'}</span></td>
+        <td>${catHtml}</td>
         <td><span class="tag ${r.severity==='critical'?'danger':r.severity==='warning'?'warning':'info'}">${r.severity||'info'}</span></td>
+        <td style="font-size:11.5px;color:var(--text-muted);max-width:260px;">${basis}</td>
         <td>${status}</td>
       </tr>
     `;

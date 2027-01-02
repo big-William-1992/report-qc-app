@@ -80,6 +80,16 @@ SMALL_REGION_H = 96
 DET_LIMIT_SIDE_LEN = 736
 DET_UNCLIP_RATIO = 2.0
 
+# ── 置信度门槛 / 分块识别参数（2027-01-02 新增）──────────────────────────
+# OCR 置信度门槛：低于该平均分（或低置信行占比过高）时，OCR 结果不回填自动入库，
+# 转人工复核后再保存（前端 ocrOneClick / ocrPipeline 按 confident 字段判断）。
+OCR_CONF_GATE = float(os.environ.get("QC_OCR_CONF_GATE", "0.78"))
+LOW_LINE_SCORE = float(os.environ.get("QC_OCR_LOW_LINE", "0.70"))
+# 长图分块识别：高度超过 TRIGGER 时按 MAX_H 切块（带 OVERLAP 重叠），保持原生分辨率
+OCR_TILE_TRIGGER_H = int(os.environ.get("QC_OCR_TILE_TRIGGER_H", "1100"))
+OCR_TILE_MAX_H = int(os.environ.get("QC_OCR_TILE_H", "720"))
+OCR_TILE_OVERLAP = int(os.environ.get("QC_OCR_TILE_OVERLAP", "64"))
+
 
 try:
     import app_paths
@@ -256,49 +266,180 @@ def preprocess_for_ocr(img):
     return cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
 
 
-def ocr_image(img, min_score: float = MIN_SCORE) -> str:
-    """对 PIL.Image / numpy 做 OCR，返回识别文本（按行拼接）。
+def _to_rgb_array(img):
+    """PIL / numpy / 其它 → (H,W,3) uint8 RGB numpy 数组。"""
+    if hasattr(img, "mode"):           # PIL.Image
+        arr = np.asarray(img.convert("RGB"))
+    elif isinstance(img, np.ndarray):
+        arr = img
+        if arr.ndim == 2:
+            arr = cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB)
+    else:
+        arr = np.asarray(img)
+    if arr.ndim == 2:
+        arr = cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB)
+    return arr.astype(np.uint8)
 
-    内部先做一次灰度+CLAHE 预处理（见 preprocess_for_ocr，显著改善低质量截图
-    且不伤清晰图），再送 RapidOCR。
-    min_score：置信度阈值，低于该值的行被丢弃（防止模糊/噪声文本误触发
-    回填与身份告警）。传 0 可关闭过滤。
+
+def _entries_from_result(result, min_score: float, dy: float = 0.0,
+                         inv_scale: float = 1.0):
+    """解析 RapidOCR 输出为 [{text, score, box}]（box 坐标为原图像素）。
+
+    兼容两种返回格式：[[box, (text, score)]] / [[box, text, score]]。
     """
-    eng = _get_engine()
-    if eng is None:
-        raise RuntimeError(_engine_err or _PIP_HINT)
-    img = preprocess_for_ocr(img)      # PIL 或 numpy 统一转成预处理后的 numpy
-    try:
-        result, _ = eng(img)
-    except Exception as e:
-        raise RuntimeError(f"OCR 推理失败：{e}")
-    if not result:
-        return ""
-    lines = []
-    for item in result:
-        # RapidOCR 单条：[box, (text, score)] 或 [box, text, score]
+    entries = []
+    for item in (result or []):
         if not isinstance(item, (list, tuple)) or len(item) < 2:
             continue
+        box = None
+        if (isinstance(item[0], (list, tuple)) and item[0]
+                and isinstance(item[0][0], (list, tuple))):
+            try:
+                box = [[float(p[0]) * inv_scale, float(p[1]) * inv_scale + dy]
+                       for p in item[0]]
+            except (TypeError, ValueError, IndexError):
+                box = None
         payload = item[1]
         txt, score = "", None
         if isinstance(payload, (list, tuple)):
             txt = payload[0] if payload else ""
             if len(payload) > 1:
                 score = payload[1]
+            elif len(item) > 2:
+                score = item[2]
         else:
-            txt = payload
+            txt = payload or ""
             if len(item) > 2:
                 score = item[2]
         try:
             score = float(score) if score is not None else None
         except (TypeError, ValueError):
             score = None
-        # 有分数且低于阈值 → 丢弃；无分数（老版本格式）→ 保留
         if score is not None and score < min_score:
             continue
-        if txt:
-            lines.append(txt)
-    return "\n".join(lines).strip()
+        txt = str(txt or "").strip()
+        if not txt:
+            continue
+        entries.append({"text": txt, "score": score, "box": box})
+    return entries
+
+
+def _entry_center(e):
+    b = e.get("box")
+    if not b:
+        return (0.0, 0.0)
+    xs = [p[0] for p in b]
+    ys = [p[1] for p in b]
+    return (sum(xs) / len(xs), sum(ys) / len(ys))
+
+
+def _entry_top_left(e):
+    b = e.get("box")
+    if not b:
+        return (0.0, 0.0)
+    return (min(p[1] for p in b), min(p[0] for p in b))
+
+
+def _sort_dedupe_entries(entries):
+    """按 y/x 排序；重叠切块会重复识别同一行 → 按文本+中心距去重。"""
+    import re as _re
+    entries = [e for e in entries if e.get("text")]
+    entries.sort(key=_entry_top_left)
+    out = []
+    seen = {}
+    for e in entries:
+        norm = _re.sub(r"\s+", "", e["text"])
+        cx, cy = _entry_center(e)
+        dup = False
+        for (ox, oy) in seen.get(norm, ()):
+            if abs(cx - ox) < 80 and abs(cy - oy) < 36:
+                dup = True
+                break
+        if dup:
+            continue
+        seen.setdefault(norm, []).append((cx, cy))
+        out.append(e)
+    return out
+
+
+def _confidence_of(entries, gate: float = None):
+    """把逐行置信度汇总成前端/接口可用的门槛判定。"""
+    gate = OCR_CONF_GATE if gate is None else gate
+    scores = [float(e["score"]) for e in entries
+              if isinstance(e.get("score"), (int, float))]
+    total = len(entries)
+    if not scores:
+        return {"avg": 0.0, "min": 0.0, "low_lines": total, "total_lines": total,
+                "gate": gate, "confident": False}
+    avg = round(sum(scores) / len(scores), 4)
+    low = sum(1 for s in scores if s < LOW_LINE_SCORE)
+    # 置信度门槛：平均分 >= gate，且低置信行占比 <= 35%
+    confident = bool(total > 0 and avg >= gate and (low / len(scores)) <= 0.35)
+    return {"avg": avg, "min": round(min(scores), 4), "low_lines": low,
+            "total_lines": total, "gate": gate, "confident": bool(confident)}
+
+
+def ocr_image_detailed(img, min_score: float = MIN_SCORE, tile: bool = None,
+                       include_lines: bool = False) -> dict:
+    """对 PIL.Image / numpy 做 OCR，返回文本 + 置信度汇总（+ 可选逐行明细）。
+
+    2027-01-02 新增：
+    - 置信度：逐行 score 汇总 avg/min/低置信行数，并按门槛给出 confident；
+    - 分块识别（tiled）：长图（> OCR_TILE_TRIGGER_H）按 ~720px 高的条带切块、
+      带 overlap 重叠逐块以原始分辨率识别，再按坐标合并去重——保持小字像素不被
+      整图降采样/超长图内存峰值拖累；短图走原单次路径。
+
+    返回 {"text": str, "confidence": {...}, "lines": [...] (可选)}。
+    """
+    eng = _get_engine()
+    if eng is None:
+        raise RuntimeError(_engine_err or _PIP_HINT)
+    arr = _to_rgb_array(img)
+    h = arr.shape[0]
+    if tile is None:
+        tile = os.environ.get("QC_OCR_TILE", "1") != "0"
+    lines = []
+    if tile and h > OCR_TILE_TRIGGER_H and OCR_TILE_MAX_H > OCR_TILE_OVERLAP:
+        step = OCR_TILE_MAX_H - OCR_TILE_OVERLAP
+        top = 0
+        while top < h:
+            bottom = min(h, top + OCR_TILE_MAX_H)
+            tile_arr = arr[top:bottom]
+            try:
+                result, _ = eng(preprocess_for_ocr(tile_arr))
+            except Exception as e:
+                raise RuntimeError(f"OCR 推理失败：{e}")
+            lines.extend(_entries_from_result(result, min_score, dy=top))
+            if bottom >= h:
+                break
+            top += step
+    else:
+        pre = preprocess_for_ocr(arr)
+        scale = (pre.shape[0] / float(h)) if h else 1.0
+        try:
+            result, _ = eng(pre)
+        except Exception as e:
+            raise RuntimeError(f"OCR 推理失败：{e}")
+        lines.extend(_entries_from_result(result, min_score, dy=0.0,
+                                          inv_scale=(1.0 / scale if scale else 1.0)))
+    lines = _sort_dedupe_entries(lines)
+    text = "\n".join(e["text"] for e in lines).strip()
+    out = {"text": text, "confidence": _confidence_of(lines)}
+    if include_lines:
+        out["lines"] = [{"text": e["text"], "score": e["score"], "box": e["box"]}
+                        for e in lines]
+    return out
+
+
+def ocr_image(img, min_score: float = MIN_SCORE) -> str:
+    """对 PIL.Image / numpy 做 OCR，返回识别文本（按行拼接）。
+
+    内部先做一次灰度+CLAHE 预处理（见 preprocess_for_ocr，显著改善低质量截图
+    且不伤清晰图），再送 RapidOCR；长图自动分块识别（见 ocr_image_detailed）。
+    min_score：置信度阈值，低于该值的行被丢弃（防止模糊/噪声文本误触发
+    回填与身份告警）。传 0 可关闭过滤。
+    """
+    return ocr_image_detailed(img, min_score=min_score)["text"]
 
 
 # ---------------- 变化检测（省 CPU：区域没变就不跑 OCR 推理） ----------------
