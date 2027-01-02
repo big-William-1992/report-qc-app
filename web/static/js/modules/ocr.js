@@ -1,5 +1,5 @@
 import { toast, apiFetch, escapeHtml, APP_SETTINGS, AUTH, setVal } from "./core.js";
-import { splitReportSections } from "./qc.js";
+import { splitReportSections, runQC, setReportSource } from "./qc.js";
 
 // ==================== 框选 OCR（三段识别） ====================
 // 三区对应 PACS：basic=病人基础信息 / findings=影像描述 / impression=影像诊断
@@ -33,6 +33,7 @@ function openOcrModal() {
       if (ocrState.img) ocrRender();
     }
   }).catch(() => {});
+  ocrLoadCaptureSources();
 }
 function closeOcrModal() { document.getElementById(OCR_MODAL).style.display = 'none'; }
 
@@ -65,11 +66,75 @@ function ocrSetImageFromUrl(url) {
   img.src = url;
 }
 
-/** 截取 PACS 全屏：调用后端 /api/v1/screen/capture，原图缓存在服务端，前端只拿缩略图 */
+/** 截屏来源（多显示器 / 指定窗口，2027-01-02） */
+async function ocrLoadCaptureSources() {
+  const sel = document.getElementById('ocrCaptureSel');
+  if (!sel) return;
+  try {
+    const res = await apiFetch('/api/v1/screen/sources');
+    const d = await res.json();
+    if (!d.ok) return;
+    const data = d.data || {};
+    sel.innerHTML = '';
+    const displays = data.displays || [];
+    displays.forEach(dp => {
+      const o = document.createElement('option');
+      o.value = 'screen:' + dp.id;
+      o.textContent = '屏幕：' + (dp.name || ('显示器' + dp.index)) + ' (' + dp.width + '×' + dp.height + ')';
+      sel.appendChild(o);
+    });
+    const windows = data.windows || [];
+    if (windows.length) {
+      const og = document.createElement('optgroup');
+      og.label = '窗口（只截该窗口）';
+      windows.forEach(w => {
+        const o = document.createElement('option');
+        o.value = 'window:' + w.id;
+        o.textContent = '窗口：' + (w.label || w.title || w.id);
+        o.dataset.label = String(w.label || w.title || '');
+        og.appendChild(o);
+      });
+      sel.appendChild(og);
+    }
+    const cap = data.capture || {};
+    let cur = '';
+    if (cap.mode === 'window' && cap.window_id) cur = 'window:' + cap.window_id;
+    else if (displays.length) cur = 'screen:' + (cap.display_id != null ? cap.display_id : displays[0].id);
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+  } catch (e) { /* 枚举失败不影响手动截屏（默认主屏） */ }
+}
+
+async function ocrChangeCaptureSource() {
+  const sel = document.getElementById('ocrCaptureSel');
+  if (!sel || !sel.value) return;
+  const idx = sel.selectedIndex;
+  const val = sel.value || '';
+  const i = val.indexOf(':');
+  const mode = i >= 0 ? val.slice(0, i) : 'screen';
+  const id = i >= 0 ? val.slice(i + 1) : '';
+  const body = { mode: mode, display_id: null, window_id: null,
+                 label: (sel.options[idx] && sel.options[idx].textContent || '').trim() };
+  if (mode === 'window') body.window_id = id;
+  else if (id !== '') body.display_id = Number(id);
+  try {
+    const res = await apiFetch('/api/v1/screen/capture-source', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '保存失败');
+    ocrState.screen = null;
+    const hint = document.getElementById('ocrSourceHint');
+    if (hint && sel.options[idx]) hint.textContent = '当前来源：' + sel.options[idx].textContent + '（点「截取」抓取该画面）';
+    toast('截屏来源已切换', 'success');
+  } catch (e) { toast('切换截屏来源失败: ' + e.message, 'error'); }
+}
+
+/** 截取当前来源画面（主屏/指定显示器/指定窗口）：/api/v1/screen/capture，原图缓存在服务端 */
 async function ocrGrabScreen() {
   const hint = document.getElementById('ocrSourceHint');
   const status = document.getElementById('ocrStatus');
-  if (status) status.textContent = '正在截取全屏...';
+  if (status) status.textContent = '正在截取画面...';
   try {
     const res = await apiFetch('/api/v1/screen/capture', { method: 'POST' });
     const data = await res.json();
@@ -92,7 +157,7 @@ async function ocrGrabScreen() {
     img.src = 'data:image/png;base64,' + d.image_base64;
     if (hint) hint.textContent = `已截取 ${d.width}×${d.height}（缩略显示），拖动三框分别框选后点识别`;
     if (status) status.textContent = '';
-    toast('已截取全屏，拖动三框框选区域', 'success');
+    toast('已截取画面，拖动三框框选区域', 'success');
   } catch (e) {
     if (status) status.textContent = '';
     toast('截屏失败: ' + e.message, 'error');
@@ -225,16 +290,38 @@ async function ocrCropAndRecognize(box) {
   });
   const data = await res.json();
   if (!data.ok) throw new Error(data.message || 'OCR 失败');
-  return (data.data && data.data.text) || '';
+  const d = data.data || {};
+  return { text: d.text || '', confidence: d.confidence || null };
+}
+
+// OCR 置信度合并/文案（2027-01-02）：文件模式三区分别识别，按行数加权合并。
+function _combineConfidences(confs) {
+  const vals = (confs || []).filter(c => c && c.total_lines > 0);
+  if (!vals.length) return null;
+  const total = vals.reduce((s, c) => s + (c.total_lines || 0), 0);
+  if (!total) return null;
+  const avg = Math.round(vals.reduce((s, c) => s + (c.avg || 0) * (c.total_lines || 0), 0) / total * 10000) / 10000;
+  const mn = Math.min(...vals.map(c => Number(c.min) || 0));
+  const low = vals.reduce((s, c) => s + (c.low_lines || 0), 0);
+  const gate = vals[0].gate || 0.78;
+  return { avg, min: Math.round(mn * 10000) / 10000, low_lines: low, total_lines: total,
+           gate, confident: (avg >= gate && (low / total) <= 0.35) };
+}
+function _confNote(conf) {
+  if (!conf) return '';
+  return `平均置信度 ${conf.avg}（门槛 ${conf.gate}）` +
+    (conf.low_lines ? `，低置信 ${conf.low_lines} 行` : '') +
+    (conf.confident ? '' : '（置信度偏低）');
 }
 
 async function ocrRecognize() {
   const status = document.getElementById('ocrStatus');
   const btn = document.getElementById('ocrRecognizeBtn');
   const setBusy = (on) => {
-    if (status) status.textContent = on ? 'OCR 推理中（画面未变的区域会直接复用，不重复计算）…' : '';
+    if (status && on) status.textContent = 'OCR 推理中（画面未变的区域会直接复用，不重复计算）…';
     if (btn) { btn.disabled = on; btn.textContent = on ? '识别中…' : '识别并填充'; }
   };
+  if (status) status.textContent = '';
   if (ocrState.mode === 'screen') {
     if (!ocrState.screen) { toast('请先点「截取 PACS 画面」', 'error'); return; }
     setBusy(true);
@@ -251,9 +338,16 @@ async function ocrRecognize() {
       const data = await res.json();
       if (!data.ok) throw new Error(data.message || 'OCR 失败');
       const t = (data.data && data.data.texts) || {};
+      const overall = (data.data && data.data.confidence && data.data.confidence.overall) || null;
       ocrFill({ basic: t.basic, findings: t.findings, impression: t.impression },
-               (data.data && data.data.meta) || null);
-      toast('三段识别完成，已填充到对应区域', 'success');
+               (data.data && data.data.meta) || null,
+               { source: 'ocr_screen', confidence: overall });
+      if (status) status.textContent = '三段识别完成 · ' + _confNote(overall);
+      if (overall && overall.confident === false) {
+        toast('OCR 置信度偏低（平均 ' + overall.avg + ' < 门槛 ' + overall.gate + '），请核对识别文本', 'warn');
+      } else {
+        toast('三段识别完成，已填充到对应区域', 'success');
+      }
     } catch (e) { toast('OCR 出错: ' + e.message, 'error'); }
     finally { setBusy(false); }
     return;
@@ -262,8 +356,13 @@ async function ocrRecognize() {
   if (!ocrState.img) { toast('请先粘贴或选择报告截图', 'error'); return; }
   setBusy(true);
   try {
-    const results = await Promise.all(ocrState.boxes.map(async (b) => ({ key: b.key, text: await ocrCropAndRecognize(b) })));
-    const map = {}; results.forEach(r => map[r.key] = r.text);
+    const results = await Promise.all(ocrState.boxes.map(async (b) => {
+      const r = await ocrCropAndRecognize(b);
+      return { key: b.key, text: r.text, confidence: r.confidence };
+    }));
+    const map = {}; const confs = [];
+    results.forEach(r => { map[r.key] = r.text; if (r.confidence) confs.push(r.confidence); });
+    const overall = _combineConfidences(confs);
     // 图片模式也走后端 extract_meta_full（与屏幕模式一致），姓名回填更稳健；失败则回退前端解析
     let meta = null;
     try {
@@ -274,8 +373,13 @@ async function ocrRecognize() {
       const md = await mr.json();
       if (md.ok && md.data && md.data.meta) meta = md.data.meta;
     } catch (e) { /* 忽略，走前端兜底 */ }
-    ocrFill(map, meta);
-    toast('三段识别完成，已填充到对应区域', 'success');
+    ocrFill(map, meta, { source: 'ocr_file', confidence: overall });
+    if (status) status.textContent = '三段识别完成 · ' + _confNote(overall);
+    if (overall && overall.confident === false) {
+      toast('OCR 置信度偏低（平均 ' + overall.avg + ' < 门槛 ' + overall.gate + '），请核对识别文本', 'warn');
+    } else {
+      toast('三段识别完成，已填充到对应区域', 'success');
+    }
   } catch (e) { toast('OCR 出错: ' + e.message, 'error'); }
   finally { setBusy(false); }
 }
@@ -370,7 +474,12 @@ function parsePatientInfo(text) {
   return out;
 }
 
-function ocrFill(map, meta) {
+function ocrFill(map, meta, srcInfo) {
+  // 记录来源与置信度：入库样本会带 source / ocr_confidence（2027-01-02）
+  if (srcInfo && srcInfo.source) {
+    const c = srcInfo.confidence;
+    setReportSource(srcInfo.source, c && typeof c.avg === 'number' ? c.avg : null);
+  }
   // 前端兜底：拼接三区文本解析（姓名可能落在非 basic 区，如侧边栏/标题栏被划进 findings）
   const combined = [map.basic, map.findings, map.impression].filter(Boolean).join('\n');
   const p = parsePatientInfo(combined);
@@ -391,6 +500,8 @@ function ocrFill(map, meta) {
 
 async function ocrPipeline() {
   try {
+    let overall = null;
+    let source = 'ocr_screen';
     if (ocrState.mode === 'screen') {
       if (!ocrState.screen) { toast('请先点「截取 PACS 画面」', 'error'); return; }
       const regions = {};
@@ -405,12 +516,20 @@ async function ocrPipeline() {
       const data = await res.json();
       if (!data.ok) throw new Error(data.message || 'OCR 失败');
       const t = (data.data && data.data.texts) || {};
+      overall = (data.data && data.data.confidence && data.data.confidence.overall) || null;
       ocrFill({ basic: t.basic, findings: t.findings, impression: t.impression },
-               (data.data && data.data.meta) || null);
+               (data.data && data.data.meta) || null,
+               { source: source, confidence: overall });
     } else {
+      source = 'ocr_file';
       if (!ocrState.img) { toast('请先粘贴或选择报告截图', 'error'); return; }
-      const results = await Promise.all(ocrState.boxes.map(async (b) => ({ key: b.key, text: await ocrCropAndRecognize(b) })));
-      const map = {}; results.forEach(r => map[r.key] = r.text);
+      const results = await Promise.all(ocrState.boxes.map(async (b) => {
+        const r = await ocrCropAndRecognize(b);
+        return { key: b.key, text: r.text, confidence: r.confidence };
+      }));
+      const map = {}; const confs = [];
+      results.forEach(r => { map[r.key] = r.text; if (r.confidence) confs.push(r.confidence); });
+      overall = _combineConfidences(confs);
       // 图片模式同样走后端结构化抽取，保证与屏幕模式一致的稳健回填
       let meta = null;
       try {
@@ -421,11 +540,22 @@ async function ocrPipeline() {
         const md = await mr.json();
         if (md.ok && md.data && md.data.meta) meta = md.data.meta;
       } catch (e) { /* 忽略，走前端兜底 */ }
-      ocrFill(map, meta);
+      ocrFill(map, meta, { source: source, confidence: overall });
+    }
+    // 置信度门槛（2027-01-02）：不达标时不再无条件自动入库——填充 + 跑质控供人工核对，
+    // 由用户确认/修改后手动保存；避免 OCR 错字被当成报告错误混进样本库。
+    if (!overall || overall.confident === false) {
+      const tip = overall
+        ? `OCR 置信度偏低（平均 ${overall.avg} < 门槛 ${overall.gate}）`
+        : 'OCR 未返回置信度';
+      toast(tip + '：已填充并质控，但未自动入库，请核对后手动保存', 'warn');
+      closeOcrModal();
+      await runQC();
+      return;
     }
     toast('已识别并填充，正在导入并质控...', 'info');
     closeOcrModal();
-    await saveToLibrary();  // 导入（其内部先运行质控）
+    await saveToLibrary();  // 导入（其内部先跑质控）
     toast('识别 → 导入 → 质控 完成', 'success');
   } catch (e) { toast('流程出错: ' + e.message, 'error'); }
 }
@@ -494,22 +624,33 @@ async function ocrOneClick() {
       return;
     }
     const t = (ocr.data && ocr.data.texts) || {};
+    const overall = (ocr.data && ocr.data.confidence && ocr.data.confidence.overall) || null;
     ocrFill({ basic: t.basic, findings: t.findings, impression: t.impression },
-             (ocr.data && ocr.data.meta) || null);
+             (ocr.data && ocr.data.meta) || null,
+             { source: 'ocr_screen', confidence: overall });
 
     // 4) 质控：runQC 返回 false 表示失败（空文本/引擎错），此时不再入库、直接收尾。
     //    saveToLibrary 内部仅当无质控结果时才补跑，这里已先显式跑过。
     toast('已识别并填充，正在质控…', 'info');
     const qcOk = await runQC();
-    if (qcOk) {
+    const confident = !!(overall && overall.confident);
+    if (qcOk && confident) {
       try {
         await saveToLibrary();
         toast('识别 → 质控 → 导入 完成', 'success');
       } catch (err) {
         toast('入库失败：' + ((err && err.message) || err), 'error');
       }
+    } else if (qcOk) {
+      // 5) 置信度门槛（2027-01-02）：不达标 → 不回填自动入库，弹回窗口让人工核对后手动保存
+      _ocrShowApp();
+      const tip = overall
+        ? `OCR 置信度偏低（平均 ${overall.avg} < 门槛 ${overall.gate}，低置信 ${overall.low_lines} 行）`
+        : 'OCR 未返回置信度';
+      toast(tip + '：已填充并质控，但未自动入库，请核对后手动保存', 'warn');
+      return;
     }
-    // 5) 收尾：非静默模式才把窗口弹回来展示结果；静默模式保持后台，仅 toast 提示
+    // 收尾：非静默模式才把窗口弹回来展示结果；静默模式保持后台，仅 toast 提示
     if (!silent) _ocrShowApp();
   } finally {
     _ocrOneClickBusy = false;
@@ -532,4 +673,4 @@ function ocrHotkey() {
 
 export { ocrOneClick, ocrPipeline };
 
-Object.assign(window, { openOcrModal, closeOcrModal, ocrLoadFile, ocrGrabScreen, ocrSaveRegions, ocrRecognize, ocrResetBoxes, ocrPipeline, ocrOneClick, ocrHotkey });
+Object.assign(window, { openOcrModal, closeOcrModal, ocrLoadFile, ocrGrabScreen, ocrLoadCaptureSources, ocrChangeCaptureSource, ocrSaveRegions, ocrRecognize, ocrResetBoxes, ocrPipeline, ocrOneClick, ocrHotkey });

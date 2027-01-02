@@ -200,3 +200,32 @@ def test_global_and_user_setting_can_coexist_after_upgrade(workdir):
         s.commit()
         rows = s.query(Setting).filter(Setting.key == "theme").all()
         assert len({(r.user_id) for r in rows}) >= 2, "全局与用户级未能并存"
+
+def test_old_users_table_gets_disabled_column(workdir):
+    """2026-12-31：2026-12-13 的 users.disabled 加列迁移漏登记（死代码）→
+    老库（2026-09 的 assets/qc.db 形态）升级后 users 表无 disabled 列，ORM 查询直接
+    OperationalError。现在 0004 迁移必须把列补上，且存量账号默认启用。"""
+    db_path = os.path.join(workdir, "old_users.db")
+    con = sqlite3.connect(db_path)
+    con.executescript("""
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY, emp_id VARCHAR(64) NOT NULL UNIQUE,
+            name VARCHAR(120), pwd_hash VARCHAR(256) NOT NULL,
+            salt VARCHAR(64) NOT NULL, role VARCHAR(20), dept_id INTEGER,
+            created_at DATETIME);
+        INSERT INTO users (emp_id, name, pwd_hash, salt, role)
+             VALUES ('0559', '谢君', 'x', 'y', 'admin');
+    """)
+    con.commit()
+    con.close()
+    assert "disabled" not in _cols(db_path, "users")
+
+    set_test_db(db_path, os.path.join(workdir, "appdata"))
+
+    assert "disabled" in _cols(db_path, "users"), "users.disabled 未补上（迁移没跑？）"
+    from server import db as sdb
+    from server.models import User
+    with sdb.SessionLocal() as s:
+        u = s.query(User).filter(User.emp_id == "0559").one()
+        assert bool(getattr(u, "disabled", None)) is False
+        assert u.role == "admin"

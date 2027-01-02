@@ -157,7 +157,7 @@ def synthesize_variants(text):
     r = inject_unit(text)
     if r:
         t, a, b = r
-        out.append((t, [_finding("R22-UNIT", b, "medium", f"单位错误：'{a}' 非常规医学单位，应为 '{b}'")]))
+        out.append((t, [_finding("R4-UNIT", b, "medium", f"单位错误：'{a}' 非常规医学单位，应为 '{b}'")]))
     return out
 
 

@@ -5,6 +5,146 @@
 
 ---
 
+## v4.7.0 (2027-01-02)
+
+> 快捷键设置独立页 + 添加用户界面 + 白底磨玻璃主题 + 默认密码 `12345` + 两处数据层修复（含数据库迁移 0004）
+> + 标准规范类规则 R27–R34 与规则依据（basis）字段。
+
+### 新增 (Added)
+- **OCR 来源与置信度门槛 + 取消无条件自动入库（2027-01-02）**：
+  - `src/ocr_provider.py` 新增 `ocr_image_detailed()`：返回文本 + `confidence`（avg/min/low_lines/total_lines/gate/confident；门槛 `QC_OCR_CONF_GATE` 默认 0.78，低置信行阈值 `QC_OCR_LOW_LINE` 0.70，低置信占比 >35% 亦判不达标）；`ocr_image()` 保持返回文本兼容。
+  - `/api/v1/ocr`、`/api/v1/ocr/base64`、`/api/v1/screen/ocr` 均返回置信度（屏幕 OCR 含 per-region + overall）。前端 OCR 模态「识别填充」状态栏显示平均置信度/低置信行数，低置信 toast 提醒核对。
+  - `POST /api/v1/samples` 新增 `source` / `ocr_confidence` 字段，`samples` 表新增两列（迁移 `0005_samples_source_columns` + `samplelib._upgrade_legacy_samples`）；样本详情显示「录入来源 · 置信度」。前端 `setReportSource()` 跟踪 `manual/paste/clipboard/ocr_screen/ocr_file/sample`（人工编辑后标 `*_edited`）。
+  - **不再无条件自动入库**：`ocrOneClick` / `ocrPipeline` 仅在 `confidence.overall.confident === true` 时自动填充并入库；置信度偏低或无置信度时改为填充 + 运行质控 + 弹出窗口 + 提示人工核对后手动保存（静默模式也会弹回）。
+- **多屏 / 窗口截屏 + 长图分块识别（2027-01-02）**：
+  - 新增 `src/screen_capture.py`：`list_displays()`（macOS Quartz / Windows ctypes 枚举显示器）、`list_windows()`（可见顶层窗口）、`capture()`（macOS `screencapture -D`/`-l`，Windows `ImageGrab` bbox/窗口句柄；失败返回可读错误）。`server/ocr_runtime.grab_fullscreen(capture)` 支持指定显示器/窗口，默认仍主屏。
+  - 新接口 `GET /api/v1/screen/sources`（显示器 + 窗口 + 当前选择）与 `PUT /api/v1/screen/capture-source`（保存到 OCR 配置并清空截图/区域缓存）；OCR 模态工具栏新增「截屏来源」下拉（屏幕 / 窗口），框选操作相对所选画面进行。
+  - OCR 长图分块：高度 > 1100px（`QC_OCR_TILE_TRIGGER_H`）按 720px（`QC_OCR_TILE_H`）+ 64px 重叠（`QC_OCR_TILE_OVERLAP`）分条带以原生分辨率识别，再按 y/x 排序合并、按文本+中心距去重（`ocr_image_detailed(..., tile=...)`）。
+  - 新增回归测试 `tests/test_ocr_confidence_source.py`（6 条：置信度门槛、重叠去重、分块识别、截屏来源接口、样本来源落库、前端门槛/下拉标记）；全量 **784 passed / 11 skipped**。
+- **标准规范类质控规则 R27–R34**（2027-01-02 用户要求：按公开标准/文献形成规则集）：
+  依据北京市地方标准 DB11/T 2505—2025《医学放射影像检查结果质量要求》、国家卫健委
+  《放射影像专业医疗质量控制指标（2024 年版）》、RCR 2025 报告标准、Sci Rep 2026
+  （中文放射报告 4 大类 13 条规则）新增 8 条 `low` 级规范提示：
+  R27 程度用词不规范、R28 强化描述模糊、R29 建议空泛、R30 对比时间缺失、
+  R31 结论排序不当、R32 可能性诊断过多、R33 肿瘤未分期、R34 所见段写诊断术语。
+  实现 `src/engine/rules_standard.py::StandardRulesMixin`；总开关
+  `rules_config.enable_standard_rules`（默认开），词表 `rules_config.standard_terms`
+  （密度/信号分度、强化分度与模糊词、对比用语、空泛建议、所见段诊断术语），可在规则库增删。
+- **每条质控发现带「依据（basis）」字段**（唯一来源 `src/engine/rule_sources.py::RULE_BASIS`）：
+  `Finding.basis` 随 `/api/v1/qc/check`、`/api/v1/qc/rules` 返回；前端质控结果卡片与样本详情
+  显示「依据：DB11/T 2505—2025 7.5.4(c)」；规则维护页新增「依据」列（并补齐清单里
+  原先漏列的 R26-CRITICAL、R22-QUAL）；Word/PDF 质控报告单的发现表格新增「依据」列。
+- **文档**：`docs/质控规则来源与证据.md` —— 规则集来源清单（官方规范/评分表/国际规范/论文/开源工具，
+  带链接与实验数据）、R1–R34 规则总表（名称/严重度/判定要点/依据条款）、R27–R34 详解（正反例）、
+  词表配置说明、尚未自动化的流程指标（签名/2h/危急值 10min/PI-RADS·BI-RADS 分类率等）与授权提示。
+- **指南/规范类规则 R35–R47**（2027-01-02 第二批，用户「全部做了」）：在 `src/engine/rules_guide.py`
+  （`GuideRulesMixin`）新增 13 条 `low` 级规则 —— R35 增强检查未见强化描述、R36 结论-所见尺寸不一致、
+  R37 测量单位/小数位混用、R38 标点/括号格式、R39 术后改变未写部位、R40 缺临床资料（默认关）、
+  R41 检查技术描述过简、R42 病灶单径测量（默认关）、R43 密度/信号缺参照（默认关）、
+  R44 前列腺/乳腺阳性缺 RADS 分级、R45 RADS 分类与处置/随访不一致（BI-RADS 4/5 须活检、
+  BI-RADS 3 须随访、BI-RADS 1/2 不得建议活检、PI-RADS 4/5 须穿刺/泌尿、LI-RADS 5 须写 HCC、
+  Lung-RADS 3/4A/4B/4X 须对应随访）、R46 重复句/段落、R47 肺结节随访间隔与 Fleischner 2017 不符（默认关）。
+  依据：Sci Rep 2026 规则 4/6/7/8/12、DB11/T 2505—2025 7.2/7.3/7.4.3.1/7.4.3.5/7.4.3.6、ESR 2011、
+  ACR RADS 词典 + Lung-RADS v2022、Fleischner 2017、Vosshenrich 2021。单条开关
+  `enable_r40_clinical_info` / `enable_r42_single_diameter` / `enable_r43_density_ref` /
+  `enable_r47_fleischner`（默认 false，已写入 `assets/rules_config.json`，老配置自动补齐）。
+- **快捷键设置独立页面**（2027-01-02 用户要求）：侧栏新增「快捷键设置」页，5 个功能
+  （运行质控 / 存入样本库 / 粘贴全文并分栏 / 识别并质控（框选OCR） / 明暗主题切换）
+  逐条「重绑」+「保存快捷键」（只提交 `shortcuts`，不碰其它设置）+「恢复默认」，
+  页面底部列出固定按键（Esc / Enter）。原快捷键区埋在系统设置模态的滚动区底部，
+  用户在系统设置里找不到入口；现改为独立页面，系统设置里的旧区只保留「打开快捷键设置」按钮。
+- **添加用户界面**（2027-01-02 用户要求）：用户管理页新增「添加用户」按钮 →
+  模态表单：工号（登录名）/ 姓名 / 角色（医生、管理员）/ 科室（可选）/ 初始密码
+  （默认填 `12345`）；回车可提交，重复工号等后端错误就地显示并停留在弹窗，创建成功
+  列表立即刷新。后端 `POST /api/v1/accounts` 新增 `role` / `dept_id` 字段。
+- **后端**：`account_create` 改为用 `_emp_from_request` 识别管理员（Cookie + Bearer；
+  此前只认 `Authorization` 头，SPA 走 httpOnly Cookie 时非本机部署添加用户会 401）。
+
+### 变更 (Changed)
+- **相似规则合并（2027-01-02，用户要求）**：48 → **43 条规则号**；检测逻辑不变，只统一对外 rule_id（依据/规则清单/LLM 白名单同步）：
+  - `R28-ENHANCE-VAGUE` + `R35-ENHANCE-MISSING` → **`R28-ENHANCEMENT`**「强化描述不规范」（模糊强化词 + 增强检查缺强化描述）
+  - `R4-UNIT` + `R22-UNIT` + `R37-MEASURE-MIXED` → **`R4-UNIT`**「计量单位问题」（非常规单位 + 尺寸单位疑似误写 + cm/mm 混用/小数位不统一；其中混用/小数位检查随 `enable_standard_rules` 开关，原 NER 单位检查不受影响）
+  - `R38-PUNCT-FORMAT` + `R46-DUP-TEXT` → **`R38-FORMAT`**「文本格式/重复」（重复标点/括号不成对/重复句段）
+  - `R42-SINGLE-DIAM` → **`R22-SIZE-MISSING`**「病灶尺寸不全（缺尺寸/单径）」（两个开关仍独立：`require_lesion_size`、`enable_r42_single_diameter`）
+  - 旧规则号保留在 `ALLOWED_LLM_ERROR_TYPES`（历史 LLM 输出/标注兼容）。**未合并**（口径/严重度/开关不同）：R25/R30、R24/R29、R3/R44、R8/R19、R27/R43、R10/R40/R41。
+- **相似规则合并第二轮（2027-01-02，用户追问后继续合并）**：**43 → 40 条规则号**（累计 48 → 40）。检测逻辑不变，只统一对外 rule_id：
+  - `R22-QUAL`「定性-尺寸矛盾」→ **`R22-SIZE`**「尺寸-术语/定性矛盾」（同为 medium，同一方法 `_r22_lesion_size`；error_type 仍为「定性-尺寸矛盾」）。
+  - `R27-DEGREE-WORD` + `R43-DENSITY-REF` → **`R27-DENSITY`**「密度/信号描述不规范」（DB11 7.4.3.1–7.4.3.2；原 R43 缺参照检查仍由其子开关 `enable_r43_density_ref` 默认关）。
+  - `R44-RADS-MISSING` + `R45-RADS-ACTION` → **`R44-RADS`**「RADS 规范（分级/处置/随访）」（同为 low；error_type 区分「缺 PI-RADS/BI-RADS」「RADS 处置不一致」）。
+  - 旧号同样保留在 `ALLOWED_LLM_ERROR_TYPES`；`tools/eval_corpus.py`、`tools/gen_reports.py`、测试与文档同步。**不再合并**（严重度/开关/口径不同）：R25/R30、R24/R29、R3/R44（R44 现为 low 文本兜底，R3 为 medium meta 检查）、R8/R19、R16/R47、R10/R40/R41。
+  - 顺手修复实测发现的基础误报：`ner.py` 把 `BI-RADS 4a` 的「a」当单位 → R4-UNIT 误报（已跳过 RADS 分类后缀，新增回归测试）。
+  - 全量 **773 passed / 11 skipped**，`check_all.sh` 全绿；桌面版重启后 `/api/v1/qc/rules` 40 条、旧号不在清单中。
+  - **代码审核修复（2027-01-02）**：`POST /api/v1/accounts` 的本机 `X-Emp-Id` 兜底此前只判断 `client.host` 是否回环，经同机反向代理时所有请求都是 127.0.0.1 → 可免令牌伪造管理员工号创建管理员账号（已复现 200/ok）。改用 `security.local_trust_allowed(request)`（回环 + 无代理头 + `QC_LOCAL_TRUST≠0`）并校验工号存在；反代路径返回 401，本机直连仍可用。新增 2 条回归测试（`tests/test_local_trust_hardening.py`）；另外 `shell.js` 添加用户模态回车补 `keyCode===229` 防中文输入法误提交。全量 **775 passed / 11 skipped**。
+  - **代码审核后续（2027-01-02）**：① `src/llm_engine.py` 旧 LLM 链路同步——提示词规则清单换成现行 40 条、新增 `CANONICAL_RULE_IDS`（40 现行号）+ `_LEGACY_COMPAT_RULE_IDS`（旧号/合并前号兼容），`ALLOWED_RULE_IDS` 改为二者并集（此前只到 R22-UNIT，`QC_ENGINE=api/local` 会丢弃 R24–R47 结果）；新增白名单覆盖测试。② `/api/v1/qc/rules` 的 `enabled`/`configurable` 改为按实时 `rules_config` 计算（R16/R19/R22-SIZE-MISSING/R40/R47 及标准类总开关），合并规则新增 `sub_switches`（R27-DENSITY→`enable_r43_density_ref`；R22-SIZE-MISSING→`require_lesion_size`+`enable_r42_single_diameter`）与 `extra_categories`（R4-UNIT 加规范性、R22-SIZE/R44-RADS 加准确性）；规则页显示多分类标签与子开关开/关。③ `_r47_fleischner` 随访间隔改为「本句优先、本句无则看结论段」，不再用全文首个「N 个月」导致多结节漏报（新增回归测试）。全量 **778 passed / 11 skipped**，bundle 同步 4728 行。
+- **白底磨玻璃配色**（2026-12-31 按用户要求）：浅色主题由「深蓝黑侧栏 + 近黑胶囊」改为
+  **白底磨玻璃**——侧栏 `rgba(255,255,255,0.68)`、胶囊工具条 `rgba(255,255,255,0.66)`、
+  卡片/指标卡/登录卡/模态框/用户菜单全部走 `backdrop-filter: blur(18px) saturate(1.4)`；
+  背景柔光由蓝/绿/橙改为靛蓝/粉/蜜桃/天蓝四团；主操作按钮改为实色医用蓝。
+  暗色主题 token 覆回深色，未受影响。`DESIGN.md` 同步更新。
+- **默认密码 `12345`**：`src/accounts.py::DEFAULT_PASSWORD`，创建首个账号 / 自助注册 /
+  管理员重置 / 登录页改密均可直接使用 `12345`；其余密码仍要求 ≥8 位 + 字母数字 + 非弱密码。
+  前端 `core.js::DEFAULT_PASSWORD` 与后端一致；登录闸门与改密页文案同步。**正式使用前请改掉**。
+- **前端缓存版本**：`style.css` / `app.bundle.js` `?v=` 升至 `20270106`。
+
+### 修复 (Fixed)
+- **登录/建号/激活/改密/解锁输入框回车无效**：此前必须鼠标点确认。`auth.js` 末尾统一给
+  `glEmpId/glPwd/ga*/gActCode/gp*/lockPwd` 绑定 Enter 键提交（IME 组词中不触发）。
+- **自定义快捷键重绑不可用**：捕获按键时把按下的修饰键本身（`Ctrl` 等）当成主键录制，
+  结果存成 `Ctrl+Control` 之类永不匹配的组合；现在捕获期间忽略纯修饰键 keydown，
+  Esc 取消。另补齐 `粘贴全文并分栏` 的设置行（原缺失）、`恢复默认` 补回 `paste_split`、
+  旧配置缺省快捷键时用 `_mergeShortcutDefaults` 与默认值合并。
+- **管理员添加用户时被顶掉自己的会话**：`account_create` 此前对任何创建都
+  `_set_auth_cookie(新用户 token)`，管理员在浏览器里添加一个医生后，自己的
+  Cookie 立刻变成新用户（降级为 doctor，管理页全消失）。现仅在首个账号引导
+  （`existing == 0`）时下发 Cookie；响应体里的 `token` 保留给脚本/测试使用。
+- **`paste_split` 重绑保存后被丢弃**：`PUT /api/v1/settings` 只接受 `_DEFAULT_SETTINGS`
+  白名单里的快捷键动作，但后端默认 `shortcuts` 少 `paste_split` → 设置页「粘贴全文并分栏」
+  重绑后静默丢失。后端默认值已补齐五行（与 `core.js` 一致）。
+- **后台热键未获 macOS 授权时静默失效**：未获「辅助功能 / 输入监控」授权时 pynput
+  仍显示「已注册」却收不到任何按键。桌面壳新增 `globalHotkeyStatus` 桥（pynput 是否安装 +
+  `AXIsProcessTrusted` 探测），设置页「快捷键」区在未生效时显示原因与授权路径，启动时
+  toast 提示一次；启动日志也明确打印「已注册但当前不生效」。
+- **导入 `desktop_app` 会杀掉正在运行的桌面版**（严重）：模块顶层
+  `PORT = _resolve_port(PREFERRED_PORT)` 在 8500 被占时调用 `_free_preferred_port()`，
+  把命令行含 `desktop_app` 的进程 SIGTERM 掉。于是任何 `import desktop_app`
+  （pytest 收集 `tests/`、工具/检查脚本）都会让正在使用的软件无声退出（无报错栈、
+  锁文件残留）——用户看到的「软件过一会儿自己关了」即由此产生。
+  端口解析已推迟到 `main()` 且在 `_acquire_singleton()` 之后。
+- **中文项目路径导致库落到百分号编码目录**（严重）：`server/db.py` 与 `src/samplelib.py`
+  此前用 `urllib.parse.quote()` 拼 `sqlite:///`，但 SQLAlchemy 对 sqlite 路径**不解码** `%XX`
+  → 项目目录 `AI放射质控软件` 被编码成 `AI%E6%94%BE…`，应用实际打开的是另一个字面目录里的
+  `qc.db`（`assets/qc.db` 里 8 个真实账号从未被访问，用户登录 0559 一直失败）。
+  现统一用 `server.db.sqlite_url_for_path()`（`URL.create`），空格/中文/`?`/`#` 原样落盘。
+- **`users.disabled` 加列迁移是死代码**（严重）：2026-12-13 的 `_migrate_users_disabled`
+  在迁移框架化时漏了登记、且内部 `conn.execute("字符串")` 在 SQLAlchemy 2.0 必抛异常被吞
+  → 老库升级后 `users` 表无 `disabled` 列，账号查询直接 `OperationalError`。
+  现登记为迁移 `0004_users_disabled_column` 并改用 `exec_driver_sql`；老库升级演练已覆盖。
+- **LLM 错误类型白名单补齐 R26–R34**：`src/llm_qc.py::ALLOWED_LLM_ERROR_TYPES` 补登
+  R26-CRITICAL 与 R27–R34 八个新规则号（否则 LLM 返回这些 error_type 会被当幻觉丢弃，
+  且 `test_llm_error_type_whitelist` 失败）。`src/llm_fusion.py` 的规则→dict 转换补带
+  `suggestion`/`explain`/`basis`，LLM 融合通道不再丢「依据」。
+- 仓库根遗留的空 `qc.db`（0 字节，被忽略文件）已删除。
+
+### 测试
+- 新增：`tests/test_accounts.py::test_default_password_12345_accepted`、
+  `tests/test_migrations.py::test_old_users_table_gets_disabled_column`、
+  `tests/test_data_layer_unified.py::test_sqlite_url_for_path_keeps_chinese_and_space_literal`、
+  `tests/test_frontend_html.py::test_gate_forms_submit_on_enter`、
+  `tests/test_frontend_html.py::test_shortcut_settings_complete_and_capture_ignores_modifiers`、
+  `tests/test_desktop_hotkeys.py`（修饰键转换 / 后台热键状态与授权提示）、
+  `tests/test_clipboard_watch.py::test_paste_split_shortcut_in_backend_defaults`、
+  `tests/test_desktop_import_safety.py`（import 不得杀运行中实例 / 端口解析在单例锁之后）、
+  `tests/test_add_user_api.py`（Cookie 会话添加用户 / 角色科室落库 / 不顶掉管理员会话 / 非法角色拒绝）、
+  `tests/test_frontend_html.py::test_shortcuts_dedicated_page`、
+  `tests/test_frontend_html.py::test_add_user_ui`、
+  `tests/test_standard_rules.py`（R27–R34 每条正例/反例、依据字段、`enable_standard_rules` 开关、
+  `standard_terms` 词表覆盖、老配置合并、规则清单每条都有依据、导出 Word 带「依据」列）、
+  `tests/test_guide_rules.py`（R35–R47 每条正例/反例、默认关闭开关与启用、RADS 分类-处置、
+  Fleischner 默认关、规则清单/依据覆盖、老配置合并）。
+- 全量 772 passed / 11 skipped；ruff / bundle 同步 / sprite 同步 / node --check 全绿。
+
+---
+
 ## v4.6.0 (2026-12-27)
 
 > 官网分发版：磨玻璃 UI 重构（Revanto 风格）+ 点击抖动微交互 + 对比度修复。**无数据库

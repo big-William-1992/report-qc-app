@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.abspath(SRC))
 
 from engine import RuleEngine, extract_meta  # noqa: E402
 
-TYPO_RULES = {"R8-TYPO", "R19-HOMOPHONE", "R22-SIZE", "R22-UNIT", "R22-QUAL",
+TYPO_RULES = {"R8-TYPO", "R19-HOMOPHONE", "R22-SIZE", "R4-UNIT",
               "R22-SIZE-MISSING"}
 
 

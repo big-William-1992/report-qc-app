@@ -18,6 +18,8 @@ const PAGE_TITLES = {
   ris:       { title: '数据接入',     sub: 'PACS 推送接收 / 数据库直连' },
   samples:   { title: '样本库',       sub: '已质控报告的存储与管理' },
   rules:     { title: '规则维护',     sub: '查看和管理质控规则' },
+  users:     { title: '用户管理',     sub: '账号、角色、科室与密码' },
+  shortcuts: { title: '快捷键设置',   sub: '为每个功能设置快捷键，保存后立即生效' },
   feedback:  { title: '反馈审核',     sub: 'R19 误报/漏报人工审核，驱动词表闭环' },
   audit:     { title: '审计日志',     sub: '操作审计记录，供管理员事后审查' },
 };
@@ -50,6 +52,10 @@ let AUTH = {
 };
 try { localStorage.removeItem('xy-token'); } catch (e) {}
 window.LICENSE_STATUS = null;   // 最近一次授权状态聚合
+
+// 默认密码（与后端 src/accounts.py::DEFAULT_PASSWORD 保持一致）：
+// 新建账号 / 管理员重置 / 登录页改密时可直接使用 12345。
+const DEFAULT_PASSWORD = '12345';
 
 // 统一 API 封装：同源请求自动带 Cookie；Bearer 仅在内存 token 存在时附加
 // （保留给脚本/兼容场景，浏览器 SPA 走 Cookie）。
@@ -264,6 +270,6 @@ function comboEquals(sc, evt) {
   return k === evt.key;
 }
 
-export { ico, apiFetch, toast, confirmAction, confirmModalResolve, topModalOverlay, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES };
+export { ico, apiFetch, toast, confirmAction, confirmModalResolve, topModalOverlay, escapeHtml, setVal, fmtShortcut, comboFromEvent, comboEquals, animateNumber, easeOutCubic, toggleTheme, APP_SETTINGS, AUTH, PAGE_TITLES, DEFAULT_PASSWORD };
 
-Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_SETTINGS, AUTH });
+Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_SETTINGS, AUTH, DEFAULT_PASSWORD });

@@ -20,6 +20,8 @@ const PAGE_TITLES = {
   ris:       { title: '数据接入',     sub: 'PACS 推送接收 / 数据库直连' },
   samples:   { title: '样本库',       sub: '已质控报告的存储与管理' },
   rules:     { title: '规则维护',     sub: '查看和管理质控规则' },
+  users:     { title: '用户管理',     sub: '账号、角色、科室与密码' },
+  shortcuts: { title: '快捷键设置',   sub: '为每个功能设置快捷键，保存后立即生效' },
   feedback:  { title: '反馈审核',     sub: 'R19 误报/漏报人工审核，驱动词表闭环' },
   audit:     { title: '审计日志',     sub: '操作审计记录，供管理员事后审查' },
 };
@@ -52,6 +54,10 @@ let AUTH = {
 };
 try { localStorage.removeItem('xy-token'); } catch (e) {}
 window.LICENSE_STATUS = null;   // 最近一次授权状态聚合
+
+// 默认密码（与后端 src/accounts.py::DEFAULT_PASSWORD 保持一致）：
+// 新建账号 / 管理员重置 / 登录页改密时可直接使用 12345。
+const DEFAULT_PASSWORD = '12345';
 
 // 统一 API 封装：同源请求自动带 Cookie；Bearer 仅在内存 token 存在时附加
 // （保留给脚本/兼容场景，浏览器 SPA 走 Cookie）。
@@ -267,7 +273,7 @@ function comboEquals(sc, evt) {
 }
 
 
-Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_SETTINGS, AUTH });
+Object.assign(window, { confirmModalResolve, topModalOverlay, toggleTheme, APP_SETTINGS, AUTH, DEFAULT_PASSWORD });
 
 // ====== module: shell.js ======
 
@@ -319,6 +325,11 @@ function switchPage(pageName, navEl) {
   if (pageName === 'rules') { loadRules(); loadRulesConfig(true); }
   if (pageName === 'queue') loadQueue();
   if (pageName === 'users') loadUsers();
+  if (pageName === 'shortcuts') {   // 快捷键设置页：渲染当前配置 + 查询后台热键授权状态
+    if (typeof renderShortcuts === 'function') renderShortcuts();
+    if (typeof updateShortcutHints === 'function') updateShortcutHints();
+    if (typeof refreshHotkeyHint === 'function') refreshHotkeyHint(false);
+  }
   if (pageName === 'ris') loadRisPage();  // 数据接入页加载
   if (pageName === 'feedback') loadFeedback();  // 反馈审核页加载
   if (pageName === 'audit') loadAudit();  // 审计日志页加载
@@ -427,8 +438,8 @@ async function changeUserDept(empId, deptId) {
 }
 
 async function resetUserPwd(empId) {
-  const pw = prompt('输入新密码（至少 8 位，且需含字母和数字）：');
-  if (!pw || pw.length < 8) { toast('密码至少 8 位，且需含字母和数字', 'error'); return; }
+  const pw = prompt('输入新密码（至少 8 位，或使用默认密码 12345）：');
+  if (!pw || (pw !== DEFAULT_PASSWORD && pw.length < 8)) { toast('密码至少 8 位（或使用默认密码 12345）', 'error'); return; }
   const res = await apiFetch('/api/v1/accounts/' + encodeURIComponent(empId) + '/password', {
     method: 'POST', body: JSON.stringify({ password: pw })
   });
@@ -446,6 +457,88 @@ async function addDepartment() {
   toast(d.ok ? '科室已创建' : ('失败：' + (d.message || '')), d.ok ? 'success' : 'error');
   if (d.ok) loadUsers();
 }
+
+// ==================== 添加用户（2027-01-02 新增） ====================
+// 工号（登录名）/ 姓名 / 角色 / 科室 / 初始密码（默认 12345）。管理员专属入口。
+async function openAddUser() {
+  const errEl = document.getElementById('addUserErr');
+  if (errEl) errEl.textContent = '';
+  const empEl = document.getElementById('addUserEmpId');
+  const nameEl = document.getElementById('addUserName');
+  const roleEl = document.getElementById('addUserRole');
+  const pwdEl = document.getElementById('addUserPwd');
+  if (empEl) empEl.value = '';
+  if (nameEl) nameEl.value = '';
+  if (roleEl) roleEl.value = 'doctor';
+  if (pwdEl) pwdEl.value = DEFAULT_PASSWORD;
+  // 科室下拉：每次打开都拉最新列表（可能刚新增过科室）
+  const deptEl = document.getElementById('addUserDept');
+  if (deptEl) {
+    deptEl.innerHTML = '<option value="">-- 未分配 --</option>';
+    try {
+      const r = await apiFetch('/api/v1/departments');
+      const d = await r.json();
+      (d.data || []).forEach(dp => {
+        const o = document.createElement('option');
+        o.value = String(dp.id);
+        o.textContent = dp.name;
+        deptEl.appendChild(o);
+      });
+    } catch (e) { /* 科室列表拉不到也能建用户（科室留空） */ }
+  }
+  const modal = document.getElementById('addUserModal');
+  if (modal) modal.style.display = 'flex';
+  if (empEl) empEl.focus();
+}
+
+function closeAddUser() {
+  const modal = document.getElementById('addUserModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function submitAddUser() {
+  const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  const empId = (val('addUserEmpId') || '').trim();
+  const name = (val('addUserName') || '').trim();
+  const role = val('addUserRole') || 'doctor';
+  const deptRaw = val('addUserDept');
+  const deptId = deptRaw ? parseInt(deptRaw, 10) : null;
+  const pwd = val('addUserPwd') || '';
+  const errEl = document.getElementById('addUserErr');
+  const showErr = m => { if (errEl) errEl.textContent = m || ''; };
+  showErr('');
+  if (!empId) { showErr('请填写工号（登录名）'); return; }
+  if (!pwd) { showErr('请填写初始密码（默认 12345）'); return; }
+  if (pwd !== DEFAULT_PASSWORD && pwd.length < 8) {
+    showErr('密码至少 8 位（或使用默认密码 12345）'); return;
+  }
+  const btn = document.getElementById('btnAddUser');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch('/api/v1/accounts', {
+      method: 'POST',
+      body: JSON.stringify({ emp_id: empId, password: pwd, name, role, dept_id: deptId })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '创建失败');
+    closeAddUser();
+    toast('用户已创建：' + empId, 'success');
+    loadUsers();
+  } catch (e) {
+    showErr(e.message || '创建失败');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// 添加用户模态内回车即提交（与登录闸门一致；IME 选词回车不提交）
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+  const modal = document.getElementById('addUserModal');
+  if (!modal || getComputedStyle(modal).display === 'none') return;
+  const t = e.target;
+  if (t && t.tagName === 'INPUT') { e.preventDefault(); submitAddUser(); }
+});
 
 // ==================== 审计日志 ====================
 let AUTH_PAGE = 1;
@@ -505,20 +598,39 @@ function gotoPage(pageName) {
 }
 
 
-Object.assign(window, { switchPage, closeSidebar, toggleSidebar, loadUsers, changeUserRole, changeUserDept, toggleUserDisabled, resetUserPwd, addDepartment, loadAudit, gotoPage });
+Object.assign(window, { switchPage, closeSidebar, toggleSidebar, loadUsers, changeUserRole, changeUserDept, toggleUserDisabled, resetUserPwd, addDepartment, openAddUser, closeAddUser, submitAddUser, loadAudit, gotoPage });
 
 // ====== module: qc.js ======
+
+// ==================== 录入来源 / OCR 置信度（2027-01-02） ====================
+// 给入库样本打「来源」标记（manual/paste/clipboard/ocr_screen/ocr_file/sample…），
+// OCR 来源附带整体平均置信度。目的：区分「报告本身的错」与「OCR 识别引入的错」，
+// 后续统计/复核可过滤，不再把 OCR 错字混成报告质量缺陷。
+let _reportSource = 'manual';
+let _reportOcrConfidence = null;
+function setReportSource(src, conf = null) {
+  _reportSource = String(src || 'manual');
+  _reportOcrConfidence = (typeof conf === 'number' && isFinite(conf)) ? conf : null;
+}
+function getReportSource() {
+  return { source: _reportSource, ocr_confidence: _reportOcrConfidence };
+}
 
 // ==================== 字数统计 ====================
 // 用户一旦手动编辑（input 事件），内容就不再是「剪贴板自动分栏」的产物，
 // 必须清掉 fromClip 标记，否则后续剪贴板报告会覆盖掉用户改过的内容。
+// 同时更新来源：OCR 内容被人工改过 → ocr_*_edited；其它情况回归 manual。
 document.getElementById('findingsText').addEventListener('input', function() {
   document.getElementById('findingsCount').textContent = this.value.length + ' 字';
   delete this.dataset.fromClip;
+  if (_reportSource.indexOf('ocr') === 0) _reportSource += '_edited';
+  else _reportSource = 'manual';
 });
 document.getElementById('impressionText').addEventListener('input', function() {
   document.getElementById('impressionCount').textContent = this.value.length + ' 字';
   delete this.dataset.fromClip;
+  if (_reportSource.indexOf('ocr') === 0) _reportSource += '_edited';
+  else _reportSource = 'manual';
 });
 
 // hero 元信息摘要：表单一改就同步（2026-12-26 Revanto 重构）
@@ -852,6 +964,7 @@ function _renderFindingList() {
         <div class="finding-explain-detail">${escapeHtml(explainItems.slice(1).join('\n'))}</div>
       </details>` : ''}
     </div>` : '';
+    const basisLine = f.basis ? `<div class="finding-basis"><span class="finding-basis-tag">依据</span><span>${escapeHtml(f.basis)}</span></div>` : '';
     return `
     <li class="finding-item">
       <span class="severity-dot ${f.severity}"></span>
@@ -859,6 +972,7 @@ function _renderFindingList() {
       <div>
         <div class="finding-text ${m.cls}">${escapeHtml(f.message)}</div>
         <div class="finding-meta">${f.rule_id} · ${escapeHtml(f.category || '')}${fixBtns}</div>
+        ${basisLine}
         ${explainLine}
       </div>
     </li>`;
@@ -985,6 +1099,8 @@ async function saveToLibrary() {
         },
         anonymize: !!APP_SETTINGS.anonymize,
         user_id:   (document.getElementById('mUser') || {}).value || APP_SETTINGS.emp_id,
+        source:    getReportSource().source,
+        ocr_confidence: getReportSource().ocr_confidence,
       })
     });
     const data = await res.json();
@@ -1054,6 +1170,7 @@ async function pasteAndSplit() {
     _fillFromText(findings, impression);
     // 用户主动点按钮 → 不做手打保护，但 meta 同样要回填（否则 R1/R3/R6/R18/R21 全是漏的）
     await _fillMetaFromReport(full, findings, impression);
+    setReportSource('paste');
     toast('已自动分栏：影像描述 ' + findings.length + ' 字 / 影像诊断 ' + impression.length + ' 字', 'success');
     // 自动执行质控
     setTimeout(() => { if (typeof runQC === 'function') runQC(); }, 60);
@@ -1197,6 +1314,7 @@ async function onClipboardCopy(text) {
   // 本地 127.0.0.1 往返 + 0.5ms 抽取，延迟在 50ms 内，感知不到。
   _fillFromText(findings, impression);
   await _fillMetaFromReport(text, findings, impression);   // 失败内部吞掉，不阻断
+  setReportSource('clipboard');
   toast('检测到剪贴板新报告，已分栏填入并质控', 'success');
   // 闸门 3：按设置决定是否「打断」当前操作（默认开，批量复制时可关）。
   // 关掉时既不改页面也不抢焦点——医生还在 PACS 或设置页，结果在后台出，
@@ -1720,25 +1838,43 @@ async function loadRules() {
 
     const tbody = document.getElementById('rulesBody');
     if (!rules.length) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:32px;">无规则数据</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:32px;">无规则数据</td></tr>';
       return;
     }
 
     tbody.innerHTML = rules.map(r => {
-      // 仅三档真开关（R16/R19/R22-SIZE-MISSING）可显示启用/禁用；其余规则引擎恒定启用，
-      // 显示"内置"避免暗示用户可关闭（旧实现恒显示"启用"，是假开关）。
+      // 仅三档真开关（R16/R19/R22-SIZE-MISSING 等 configurable）可显示启用/禁用；
+      // 其余规则引擎恒定启用，显示"内置"避免暗示用户可关闭（旧实现恒显示"启用"，是假开关）。
       let status;
       if (r.configurable) {
         status = `<span class="tag ${r.enabled !== false ? 'success' : 'warning'}">${r.enabled !== false ? '启用' : '禁用'}</span>`;
       } else {
         status = '<span class="tag info" title="该规则由引擎恒定执行，不可单独关闭">内置</span>';
       }
+      // 子开关（2027-01-02）：合并后的规则（R27-DENSITY / R22-SIZE-MISSING）有独立
+      // 子开关，整条规则显示「启用/内置」但子项可能默认关闭，需在状态列标出
+      if (Array.isArray(r.sub_switches) && r.sub_switches.length) {
+        const subHtml = r.sub_switches.map(s =>
+          `${escapeHtml(s.label || s.key || '')}：${s.enabled ? '开' : '关'}`).join('<br>');
+        status += `<div style="font-size:11px;color:var(--text-muted);margin-top:4px;line-height:1.5;">${subHtml}</div>`;
+      }
+      // 依据（2027-01-02）：标准/文献条款，便于医院评审逐条引用
+      const basis = r.basis
+        ? `<span title="${escapeHtml(r.basis)}">${escapeHtml(r.basis.length > 42 ? r.basis.slice(0, 42) + '…' : r.basis)}</span>`
+        : '<span style="color:var(--text-muted);">--</span>';
+      // 分类：合并规则可能同时覆盖两个维度（如 R22-SIZE 并入原 R22-QUAL 的准确性）
+      const cats = [r.category].concat(Array.isArray(r.extra_categories) ? r.extra_categories : [])
+        .filter(Boolean);
+      const catHtml = cats.length
+        ? cats.map(c => `<span class="tag info">${escapeHtml(c)}</span>`).join(' ')
+        : '--';
       return `
       <tr>
         <td style="font-family:monospace;font-size:12px;">${r.rule_id||'--'}</td>
         <td>${r.name||'--'}</td>
-        <td><span class="tag info">${r.category||'--'}</span></td>
+        <td>${catHtml}</td>
         <td><span class="tag ${r.severity==='critical'?'danger':r.severity==='warning'?'warning':'info'}">${r.severity||'info'}</span></td>
+        <td style="font-size:11.5px;color:var(--text-muted);max-width:260px;">${basis}</td>
         <td>${status}</td>
       </tr>
     `;
@@ -2226,6 +2362,12 @@ async function viewSample(sid) {
         <div><span>成像方式</span><b>${escapeHtml(s.modality || '--')}</b></div>
         <div><span>检查部位</span><b>${escapeHtml(s.applied_site || '--')}${s.laterality ? '（' + escapeHtml(s.laterality) + '）' : ''}</b></div>
         <div><span>操作工号</span><b>${escapeHtml(s.user_id || '--')}</b></div>
+        <div><span>录入来源</span><b>${escapeHtml(({
+          manual: '手工录入', paste: '粘贴分栏', clipboard: '剪贴板监听',
+          ocr_screen: '屏幕 OCR', ocr_screen_edited: '屏幕 OCR（人工修改）',
+          ocr_file: '图片 OCR', ocr_file_edited: '图片 OCR（人工修改）',
+          sample: '样本库'
+        })[s.source] || s.source || '--')}${s.ocr_confidence != null ? ' · 置信度 ' + escapeHtml(String(s.ocr_confidence)) : ''}</b></div>
         <div><span>发现数</span><b>${findings.length}</b></div>
         ${Object.entries(scores).map(([k, v]) =>
           `<div><span>${escapeHtml(k)}</span><b>${typeof v === 'number' ? v.toFixed(1) : escapeHtml(String(v))}</b></div>`).join('')}
@@ -2244,11 +2386,12 @@ async function viewSample(sid) {
             <div class="finding-explain-detail">${escapeHtml(explainItems.slice(1).join('\n'))}</div>
           </details>` : ''}
         </div>` : '';
+        const basisLine = f.basis ? `<div class="finding-basis"><span class="finding-basis-tag">依据</span><span>${escapeHtml(f.basis)}</span></div>` : '';
         return `<li class="finding-item">
           <span class="severity-dot ${f.severity}"></span>
           <span class="sev-badge ${m.cls}">${ico(m.icon,'ico-sm')} ${m.label}</span>
           <div><div class="finding-text ${m.cls}">${escapeHtml(f.message)}</div>
-          <div class="finding-meta">${escapeHtml(f.rule_id || '')} · ${escapeHtml(f.error_type || '')}</div>${explainLine}</div>
+          <div class="finding-meta">${escapeHtml(f.rule_id || '')} · ${escapeHtml(f.error_type || '')}</div>${basisLine}${explainLine}</div>
         </li>`; }).join('')}</ul>`
         : '<div style="font-size:13px;color:var(--text-muted);">无发现，报告质量良好</div>'}
     `;
@@ -2270,6 +2413,7 @@ function loadSampleToWorkspace(s) {
   document.getElementById('impressionText').value = parts.impression;
   document.getElementById('findingsCount').textContent = parts.findings.length + ' 字';
   document.getElementById('impressionCount').textContent = parts.impression.length + ' 字';
+  setReportSource('sample');
   window.ACTIVE_QUEUE_ID = null;   // 来自样本库，非队列条目
   closeSampleModal();
   gotoPage('qc');
@@ -2493,6 +2637,7 @@ function openOcrModal() {
       if (ocrState.img) ocrRender();
     }
   }).catch(() => {});
+  ocrLoadCaptureSources();
 }
 function closeOcrModal() { document.getElementById(OCR_MODAL).style.display = 'none'; }
 
@@ -2525,11 +2670,75 @@ function ocrSetImageFromUrl(url) {
   img.src = url;
 }
 
-/** 截取 PACS 全屏：调用后端 /api/v1/screen/capture，原图缓存在服务端，前端只拿缩略图 */
+/** 截屏来源（多显示器 / 指定窗口，2027-01-02） */
+async function ocrLoadCaptureSources() {
+  const sel = document.getElementById('ocrCaptureSel');
+  if (!sel) return;
+  try {
+    const res = await apiFetch('/api/v1/screen/sources');
+    const d = await res.json();
+    if (!d.ok) return;
+    const data = d.data || {};
+    sel.innerHTML = '';
+    const displays = data.displays || [];
+    displays.forEach(dp => {
+      const o = document.createElement('option');
+      o.value = 'screen:' + dp.id;
+      o.textContent = '屏幕：' + (dp.name || ('显示器' + dp.index)) + ' (' + dp.width + '×' + dp.height + ')';
+      sel.appendChild(o);
+    });
+    const windows = data.windows || [];
+    if (windows.length) {
+      const og = document.createElement('optgroup');
+      og.label = '窗口（只截该窗口）';
+      windows.forEach(w => {
+        const o = document.createElement('option');
+        o.value = 'window:' + w.id;
+        o.textContent = '窗口：' + (w.label || w.title || w.id);
+        o.dataset.label = String(w.label || w.title || '');
+        og.appendChild(o);
+      });
+      sel.appendChild(og);
+    }
+    const cap = data.capture || {};
+    let cur = '';
+    if (cap.mode === 'window' && cap.window_id) cur = 'window:' + cap.window_id;
+    else if (displays.length) cur = 'screen:' + (cap.display_id != null ? cap.display_id : displays[0].id);
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+  } catch (e) { /* 枚举失败不影响手动截屏（默认主屏） */ }
+}
+
+async function ocrChangeCaptureSource() {
+  const sel = document.getElementById('ocrCaptureSel');
+  if (!sel || !sel.value) return;
+  const idx = sel.selectedIndex;
+  const val = sel.value || '';
+  const i = val.indexOf(':');
+  const mode = i >= 0 ? val.slice(0, i) : 'screen';
+  const id = i >= 0 ? val.slice(i + 1) : '';
+  const body = { mode: mode, display_id: null, window_id: null,
+                 label: (sel.options[idx] && sel.options[idx].textContent || '').trim() };
+  if (mode === 'window') body.window_id = id;
+  else if (id !== '') body.display_id = Number(id);
+  try {
+    const res = await apiFetch('/api/v1/screen/capture-source', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.message || '保存失败');
+    ocrState.screen = null;
+    const hint = document.getElementById('ocrSourceHint');
+    if (hint && sel.options[idx]) hint.textContent = '当前来源：' + sel.options[idx].textContent + '（点「截取」抓取该画面）';
+    toast('截屏来源已切换', 'success');
+  } catch (e) { toast('切换截屏来源失败: ' + e.message, 'error'); }
+}
+
+/** 截取当前来源画面（主屏/指定显示器/指定窗口）：/api/v1/screen/capture，原图缓存在服务端 */
 async function ocrGrabScreen() {
   const hint = document.getElementById('ocrSourceHint');
   const status = document.getElementById('ocrStatus');
-  if (status) status.textContent = '正在截取全屏...';
+  if (status) status.textContent = '正在截取画面...';
   try {
     const res = await apiFetch('/api/v1/screen/capture', { method: 'POST' });
     const data = await res.json();
@@ -2552,7 +2761,7 @@ async function ocrGrabScreen() {
     img.src = 'data:image/png;base64,' + d.image_base64;
     if (hint) hint.textContent = `已截取 ${d.width}×${d.height}（缩略显示），拖动三框分别框选后点识别`;
     if (status) status.textContent = '';
-    toast('已截取全屏，拖动三框框选区域', 'success');
+    toast('已截取画面，拖动三框框选区域', 'success');
   } catch (e) {
     if (status) status.textContent = '';
     toast('截屏失败: ' + e.message, 'error');
@@ -2685,16 +2894,38 @@ async function ocrCropAndRecognize(box) {
   });
   const data = await res.json();
   if (!data.ok) throw new Error(data.message || 'OCR 失败');
-  return (data.data && data.data.text) || '';
+  const d = data.data || {};
+  return { text: d.text || '', confidence: d.confidence || null };
+}
+
+// OCR 置信度合并/文案（2027-01-02）：文件模式三区分别识别，按行数加权合并。
+function _combineConfidences(confs) {
+  const vals = (confs || []).filter(c => c && c.total_lines > 0);
+  if (!vals.length) return null;
+  const total = vals.reduce((s, c) => s + (c.total_lines || 0), 0);
+  if (!total) return null;
+  const avg = Math.round(vals.reduce((s, c) => s + (c.avg || 0) * (c.total_lines || 0), 0) / total * 10000) / 10000;
+  const mn = Math.min(...vals.map(c => Number(c.min) || 0));
+  const low = vals.reduce((s, c) => s + (c.low_lines || 0), 0);
+  const gate = vals[0].gate || 0.78;
+  return { avg, min: Math.round(mn * 10000) / 10000, low_lines: low, total_lines: total,
+           gate, confident: (avg >= gate && (low / total) <= 0.35) };
+}
+function _confNote(conf) {
+  if (!conf) return '';
+  return `平均置信度 ${conf.avg}（门槛 ${conf.gate}）` +
+    (conf.low_lines ? `，低置信 ${conf.low_lines} 行` : '') +
+    (conf.confident ? '' : '（置信度偏低）');
 }
 
 async function ocrRecognize() {
   const status = document.getElementById('ocrStatus');
   const btn = document.getElementById('ocrRecognizeBtn');
   const setBusy = (on) => {
-    if (status) status.textContent = on ? 'OCR 推理中（画面未变的区域会直接复用，不重复计算）…' : '';
+    if (status && on) status.textContent = 'OCR 推理中（画面未变的区域会直接复用，不重复计算）…';
     if (btn) { btn.disabled = on; btn.textContent = on ? '识别中…' : '识别并填充'; }
   };
+  if (status) status.textContent = '';
   if (ocrState.mode === 'screen') {
     if (!ocrState.screen) { toast('请先点「截取 PACS 画面」', 'error'); return; }
     setBusy(true);
@@ -2711,9 +2942,16 @@ async function ocrRecognize() {
       const data = await res.json();
       if (!data.ok) throw new Error(data.message || 'OCR 失败');
       const t = (data.data && data.data.texts) || {};
+      const overall = (data.data && data.data.confidence && data.data.confidence.overall) || null;
       ocrFill({ basic: t.basic, findings: t.findings, impression: t.impression },
-               (data.data && data.data.meta) || null);
-      toast('三段识别完成，已填充到对应区域', 'success');
+               (data.data && data.data.meta) || null,
+               { source: 'ocr_screen', confidence: overall });
+      if (status) status.textContent = '三段识别完成 · ' + _confNote(overall);
+      if (overall && overall.confident === false) {
+        toast('OCR 置信度偏低（平均 ' + overall.avg + ' < 门槛 ' + overall.gate + '），请核对识别文本', 'warn');
+      } else {
+        toast('三段识别完成，已填充到对应区域', 'success');
+      }
     } catch (e) { toast('OCR 出错: ' + e.message, 'error'); }
     finally { setBusy(false); }
     return;
@@ -2722,8 +2960,13 @@ async function ocrRecognize() {
   if (!ocrState.img) { toast('请先粘贴或选择报告截图', 'error'); return; }
   setBusy(true);
   try {
-    const results = await Promise.all(ocrState.boxes.map(async (b) => ({ key: b.key, text: await ocrCropAndRecognize(b) })));
-    const map = {}; results.forEach(r => map[r.key] = r.text);
+    const results = await Promise.all(ocrState.boxes.map(async (b) => {
+      const r = await ocrCropAndRecognize(b);
+      return { key: b.key, text: r.text, confidence: r.confidence };
+    }));
+    const map = {}; const confs = [];
+    results.forEach(r => { map[r.key] = r.text; if (r.confidence) confs.push(r.confidence); });
+    const overall = _combineConfidences(confs);
     // 图片模式也走后端 extract_meta_full（与屏幕模式一致），姓名回填更稳健；失败则回退前端解析
     let meta = null;
     try {
@@ -2734,8 +2977,13 @@ async function ocrRecognize() {
       const md = await mr.json();
       if (md.ok && md.data && md.data.meta) meta = md.data.meta;
     } catch (e) { /* 忽略，走前端兜底 */ }
-    ocrFill(map, meta);
-    toast('三段识别完成，已填充到对应区域', 'success');
+    ocrFill(map, meta, { source: 'ocr_file', confidence: overall });
+    if (status) status.textContent = '三段识别完成 · ' + _confNote(overall);
+    if (overall && overall.confident === false) {
+      toast('OCR 置信度偏低（平均 ' + overall.avg + ' < 门槛 ' + overall.gate + '），请核对识别文本', 'warn');
+    } else {
+      toast('三段识别完成，已填充到对应区域', 'success');
+    }
   } catch (e) { toast('OCR 出错: ' + e.message, 'error'); }
   finally { setBusy(false); }
 }
@@ -2830,7 +3078,12 @@ function parsePatientInfo(text) {
   return out;
 }
 
-function ocrFill(map, meta) {
+function ocrFill(map, meta, srcInfo) {
+  // 记录来源与置信度：入库样本会带 source / ocr_confidence（2027-01-02）
+  if (srcInfo && srcInfo.source) {
+    const c = srcInfo.confidence;
+    setReportSource(srcInfo.source, c && typeof c.avg === 'number' ? c.avg : null);
+  }
   // 前端兜底：拼接三区文本解析（姓名可能落在非 basic 区，如侧边栏/标题栏被划进 findings）
   const combined = [map.basic, map.findings, map.impression].filter(Boolean).join('\n');
   const p = parsePatientInfo(combined);
@@ -2851,6 +3104,8 @@ function ocrFill(map, meta) {
 
 async function ocrPipeline() {
   try {
+    let overall = null;
+    let source = 'ocr_screen';
     if (ocrState.mode === 'screen') {
       if (!ocrState.screen) { toast('请先点「截取 PACS 画面」', 'error'); return; }
       const regions = {};
@@ -2865,12 +3120,20 @@ async function ocrPipeline() {
       const data = await res.json();
       if (!data.ok) throw new Error(data.message || 'OCR 失败');
       const t = (data.data && data.data.texts) || {};
+      overall = (data.data && data.data.confidence && data.data.confidence.overall) || null;
       ocrFill({ basic: t.basic, findings: t.findings, impression: t.impression },
-               (data.data && data.data.meta) || null);
+               (data.data && data.data.meta) || null,
+               { source: source, confidence: overall });
     } else {
+      source = 'ocr_file';
       if (!ocrState.img) { toast('请先粘贴或选择报告截图', 'error'); return; }
-      const results = await Promise.all(ocrState.boxes.map(async (b) => ({ key: b.key, text: await ocrCropAndRecognize(b) })));
-      const map = {}; results.forEach(r => map[r.key] = r.text);
+      const results = await Promise.all(ocrState.boxes.map(async (b) => {
+        const r = await ocrCropAndRecognize(b);
+        return { key: b.key, text: r.text, confidence: r.confidence };
+      }));
+      const map = {}; const confs = [];
+      results.forEach(r => { map[r.key] = r.text; if (r.confidence) confs.push(r.confidence); });
+      overall = _combineConfidences(confs);
       // 图片模式同样走后端结构化抽取，保证与屏幕模式一致的稳健回填
       let meta = null;
       try {
@@ -2881,11 +3144,22 @@ async function ocrPipeline() {
         const md = await mr.json();
         if (md.ok && md.data && md.data.meta) meta = md.data.meta;
       } catch (e) { /* 忽略，走前端兜底 */ }
-      ocrFill(map, meta);
+      ocrFill(map, meta, { source: source, confidence: overall });
+    }
+    // 置信度门槛（2027-01-02）：不达标时不再无条件自动入库——填充 + 跑质控供人工核对，
+    // 由用户确认/修改后手动保存；避免 OCR 错字被当成报告错误混进样本库。
+    if (!overall || overall.confident === false) {
+      const tip = overall
+        ? `OCR 置信度偏低（平均 ${overall.avg} < 门槛 ${overall.gate}）`
+        : 'OCR 未返回置信度';
+      toast(tip + '：已填充并质控，但未自动入库，请核对后手动保存', 'warn');
+      closeOcrModal();
+      await runQC();
+      return;
     }
     toast('已识别并填充，正在导入并质控...', 'info');
     closeOcrModal();
-    await saveToLibrary();  // 导入（其内部先运行质控）
+    await saveToLibrary();  // 导入（其内部先跑质控）
     toast('识别 → 导入 → 质控 完成', 'success');
   } catch (e) { toast('流程出错: ' + e.message, 'error'); }
 }
@@ -2954,22 +3228,33 @@ async function ocrOneClick() {
       return;
     }
     const t = (ocr.data && ocr.data.texts) || {};
+    const overall = (ocr.data && ocr.data.confidence && ocr.data.confidence.overall) || null;
     ocrFill({ basic: t.basic, findings: t.findings, impression: t.impression },
-             (ocr.data && ocr.data.meta) || null);
+             (ocr.data && ocr.data.meta) || null,
+             { source: 'ocr_screen', confidence: overall });
 
     // 4) 质控：runQC 返回 false 表示失败（空文本/引擎错），此时不再入库、直接收尾。
     //    saveToLibrary 内部仅当无质控结果时才补跑，这里已先显式跑过。
     toast('已识别并填充，正在质控…', 'info');
     const qcOk = await runQC();
-    if (qcOk) {
+    const confident = !!(overall && overall.confident);
+    if (qcOk && confident) {
       try {
         await saveToLibrary();
         toast('识别 → 质控 → 导入 完成', 'success');
       } catch (err) {
         toast('入库失败：' + ((err && err.message) || err), 'error');
       }
+    } else if (qcOk) {
+      // 5) 置信度门槛（2027-01-02）：不达标 → 不回填自动入库，弹回窗口让人工核对后手动保存
+      _ocrShowApp();
+      const tip = overall
+        ? `OCR 置信度偏低（平均 ${overall.avg} < 门槛 ${overall.gate}，低置信 ${overall.low_lines} 行）`
+        : 'OCR 未返回置信度';
+      toast(tip + '：已填充并质控，但未自动入库，请核对后手动保存', 'warn');
+      return;
     }
-    // 5) 收尾：非静默模式才把窗口弹回来展示结果；静默模式保持后台，仅 toast 提示
+    // 收尾：非静默模式才把窗口弹回来展示结果；静默模式保持后台，仅 toast 提示
     if (!silent) _ocrShowApp();
   } finally {
     _ocrOneClickBusy = false;
@@ -2991,16 +3276,39 @@ function ocrHotkey() {
 }
 
 
-Object.assign(window, { openOcrModal, closeOcrModal, ocrLoadFile, ocrGrabScreen, ocrSaveRegions, ocrRecognize, ocrResetBoxes, ocrPipeline, ocrOneClick, ocrHotkey });
+Object.assign(window, { openOcrModal, closeOcrModal, ocrLoadFile, ocrGrabScreen, ocrLoadCaptureSources, ocrChangeCaptureSource, ocrSaveRegions, ocrRecognize, ocrResetBoxes, ocrPipeline, ocrOneClick, ocrHotkey });
 
 // ====== module: settings.js ======
 
 // ==================== 系统设置（真实持久化） ====================
+// 默认快捷键（与 core.js APP_SETTINGS.shortcuts 初始值一致）：用于「已保存的
+// 旧配置缺某个新动作」时兜底——2027-01-01 新增设置页 paste_split 行后，
+// 老用户的 shortcuts 里没有这个 key，浅合并会被显示成「未设置」。
+const _DEFAULT_SHORTCUTS = {
+  run_qc:       { mods: ['ctrl'], key: 'Enter' },
+  save_sample:  { mods: ['ctrl'], key: 's' },
+  paste_split:  { mods: ['ctrl', 'shift'], key: 'v' },
+  ocr_capture:  { mods: ['ctrl', 'shift'], key: 'o' },
+  toggle_theme: { mods: ['ctrl'], key: 't' },
+};
+
+function _mergeShortcutDefaults(saved) {
+  const out = {};
+  for (const k in _DEFAULT_SHORTCUTS) out[k] = { ..._DEFAULT_SHORTCUTS[k] };
+  for (const k in (saved || {})) out[k] = saved[k];
+  return out;
+}
+
 async function loadSettings(applyUI = true) {
   try {
     const res = await apiFetch('/api/v1/settings');
     const data = await res.json();
-    if (data.ok) Object.assign(APP_SETTINGS, data.data || {});
+    if (data.ok) {
+      const payload = data.data || {};
+      // shortcuts 单独做「默认值 + 已保存」合并，不能浅覆盖（会丢新动作的默认键）
+      payload.shortcuts = _mergeShortcutDefaults(payload.shortcuts);
+      Object.assign(APP_SETTINGS, payload);
+    }
   } catch (e) { /* 离线兜底：沿用默认值 */ }
   if (applyUI) {
     // 工号与默认模态回填到质控页
@@ -3020,6 +3328,7 @@ async function loadSettings(applyUI = true) {
         && APP_SETTINGS.shortcuts) {
       window.pywebview.api.applyGlobalHotkeys(APP_SETTINGS.shortcuts).catch(function () {});
     }
+    refreshHotkeyHint(true);   // 后台热键未授权时启动提示一次（不打断窗口内快捷键）
     // 剪贴板监听：桌面壳的 _CLIP_WATCH 是进程内变量，默认 False，重启即丢。
     // 必须在这里把持久化到 web_settings.json 的 clip_watch 推回桌面壳，
     // 否则「勾选一次永久记住」不成立——每次启动都得重新勾（原实现即如此）。
@@ -3053,6 +3362,7 @@ function openSettings() {
   if (clipFocusEl) clipFocusEl.checked = !!s.clip_watch_focus;
   syncClipWatchUI();           // 同步桌面壳「监听剪贴板」开关状态
   renderShortcuts();
+  refreshHotkeyHint(false);    // 快捷键区：后台热键未授权时给出原因
   populateLicenseSettings();   // 填授权状态 + 机器码
   if (typeof refreshLicenseInfo === 'function') refreshLicenseInfo();
   if (typeof loadChangelog === 'function') loadChangelog();
@@ -3189,13 +3499,36 @@ function renderShortcuts() {
   for (const action in SHORTCUT_ACTIONS) _renderShortcutRow(action);
 }
 
+// 后台热键是否真的生效：桌面壳里问主进程（pynput 是否安装 + macOS 是否已获
+// 辅助功能/输入监控授权）。未授权时 pynput 会「注册成功却收不到任何按键」，
+// 不提示的话用户只会觉得「自定义快捷键没用」。浏览器里没有该桥，不显示提示。
+let _hotkeyWarned = false;
+async function refreshHotkeyHint(notify) {
+  const el = document.getElementById('setHotkeyHint');
+  const bridge = window.pywebview && window.pywebview.api;
+  if (!bridge || !bridge.globalHotkeyStatus) {
+    if (el) el.style.display = 'none';
+    return;
+  }
+  try {
+    const st = await bridge.globalHotkeyStatus();
+    const ok = !!(st && st.available && st.trusted);
+    if (el) {
+      if (ok || !st.reason) { el.style.display = 'none'; el.textContent = ''; }
+      else { el.textContent = st.reason; el.style.display = 'block'; }
+    }
+    if (!ok && notify && !_hotkeyWarned) {
+      _hotkeyWarned = true;
+      toast(st.short || st.reason || '后台快捷键当前不可用', 'warn');
+    }
+  } catch (e) {
+    if (el) el.style.display = 'none';
+  }
+}
+window.addEventListener('pywebviewready', function () { refreshHotkeyHint(true); });
+
 function resetShortcuts() {
-  APP_SETTINGS.shortcuts = {
-    run_qc:       { mods: ['ctrl'], key: 'Enter' },
-    save_sample:  { mods: ['ctrl'], key: 's' },
-    ocr_capture:  { mods: ['ctrl', 'shift'], key: 'o' },
-    toggle_theme: { mods: ['ctrl'], key: 't' },
-  };
+  APP_SETTINGS.shortcuts = _mergeShortcutDefaults({});
   renderShortcuts();
   toast('快捷键已恢复默认（保存后生效）', 'info');
 }
@@ -3254,6 +3587,7 @@ async function saveSettings() {
     if (window.pywebview && window.pywebview.api && window.pywebview.api.applyGlobalHotkeys) {
       window.pywebview.api.applyGlobalHotkeys(payload.shortcuts || {}).catch(function () {});
     }
+    refreshHotkeyHint(false);
     closeSettings();
     toast('设置已保存并生效', 'success');
   } catch (e) { toast('保存设置失败: ' + e.message, 'error'); }
@@ -3274,9 +3608,16 @@ const SHORTCUT_ACTIONS = {
 
 let _capturingShortcut = null;   // 设置页“按下新快捷键”捕获中
 
+// 修饰键本身（Control/Shift/Alt/Meta）的 keydown 不是组合键的「主键」。
+// 此前没有过滤：点「重绑」后按下 Ctrl+Shift+R，按下 Ctrl 的瞬间就被捕获成
+// {mods:['ctrl'], key:'Control'}（显示 Ctrl+Control），新组合键永远等不到，
+// 用户看到的就是「重绑完全没用 / 快捷键自定义没了」（2027-01-01 修复）。
+const _MODIFIER_KEYS = { Control: 1, Shift: 1, Alt: 1, Meta: 1, AltGraph: 1, OS: 1 };
+
 document.addEventListener('keydown', function(e) {
   // 设置页正在捕获：记录组合键并写回该动作，不触发业务动作
   if (_capturingShortcut) {
+    if (_MODIFIER_KEYS[e.key]) { e.preventDefault(); return; }   // 等主键按下
     e.preventDefault();
     if (e.key === 'Escape') { _cancelCapture(); return; }
     const sc = comboFromEvent(e);
@@ -3340,7 +3681,30 @@ function _renderShortcutRow(action) {
   if (cell) cell.textContent = fmtShortcut((APP_SETTINGS.shortcuts || {})[action]);
 }
 
-Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints, loadBackupStatus, runBackupNow, restoreBackup, previewRetention, runRetentionCleanup });
+// 快捷键设置页（独立页面，2027-01-02）：只提交 shortcuts 一个键，
+// 不碰系统设置里其它表单字段（那个模态没打开时字段是空的，整包提交会写坏配置）。
+async function saveShortcutsPage() {
+  try {
+    const res = await apiFetch('/api/v1/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shortcuts: APP_SETTINGS.shortcuts || {} })
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.message || '保存失败');
+    const saved = (data.data || {}).shortcuts;
+    APP_SETTINGS.shortcuts = _mergeShortcutDefaults(saved || APP_SETTINGS.shortcuts);
+    renderShortcuts();
+    updateShortcutHints();
+    // 同步到桌面壳全局后台热键（窗口不在前台时也能用新组合）
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.applyGlobalHotkeys) {
+      window.pywebview.api.applyGlobalHotkeys(APP_SETTINGS.shortcuts).catch(function () {});
+    }
+    refreshHotkeyHint(false);
+    toast('快捷键已保存并生效', 'success');
+  } catch (e) { toast('保存快捷键失败: ' + e.message, 'error'); }
+}
+
+Object.assign(window, { openSettings, closeSettings, saveSettings, saveShortcutsPage, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints, loadBackupStatus, runBackupNow, restoreBackup, previewRetention, runRetentionCleanup });
 
 // ====== module: ris.js ======
 
@@ -3691,7 +4055,7 @@ async function gateCreate() {
   const pwd   = document.getElementById('gaPwd').value;
   const pwd2  = document.getElementById('gaPwd2').value;
   if (!empId) return setGateErr('gaErr', '请输入工号');
-  if (pwd.length < 8) return setGateErr('gaErr', '密码至少 8 位，且需含字母和数字');
+  if (pwd !== DEFAULT_PASSWORD && pwd.length < 8) return setGateErr('gaErr', '密码至少 8 位（或使用默认密码 12345）');
   if (pwd !== pwd2) return setGateErr('gaErr', '两次密码不一致');
   try {
     // 登录页自助注册走 /accounts/register（始终 doctor、注册后回登录页）；
@@ -3758,7 +4122,7 @@ async function gateChangePwd() {
   const newPwd = document.getElementById('gpNew').value;
   const newPwd2 = document.getElementById('gpNew2').value;
   if (!empId || !oldPwd) return setGateErr('gpErr', '请输入工号和旧密码');
-  if (newPwd.length < 8) return setGateErr('gpErr', '新密码至少 8 位，且需含字母和数字');
+  if (newPwd !== DEFAULT_PASSWORD && newPwd.length < 8) return setGateErr('gpErr', '新密码至少 8 位（或使用默认密码 12345）');
   if (newPwd !== newPwd2) return setGateErr('gpErr', '两次新密码不一致');
   try {
     const res = await apiFetch('/api/v1/accounts/change-password', {
@@ -4423,6 +4787,32 @@ async function loadChangelog() {
   }
 }
 
+
+// ==================== 回车键提交（2026-12-31） ====================
+// 此前登录 / 创建账号 / 激活 / 改密 / 会话解锁的输入框都没绑回车：
+// 输完工号密码按回车毫无反应，只能拿鼠标点按钮。这里统一绑定一次（脚本在
+// body 末尾加载，DOM 已就绪），输入框里按 Enter 等价于点对应的主按钮。
+// 用 e.isComposing 排除中文输入法选词时的回车（否则选完候选词会误触发登录）。
+(function _bindGateEnterKey() {
+  const bindings = [
+    ['glEmpId', gateLogin], ['glPwd', gateLogin],
+    ['gaEmpId', gateCreate], ['gaName', gateCreate],
+    ['gaPwd', gateCreate], ['gaPwd2', gateCreate],
+    ['gActCode', gateActivate],
+    ['gpEmpId', gateChangePwd], ['gpOld', gateChangePwd],
+    ['gpNew', gateChangePwd], ['gpNew2', gateChangePwd],
+    ['lockPwd', unlockSession],
+  ];
+  bindings.forEach(function (pair) {
+    const el = document.getElementById(pair[0]);
+    if (!el) return;
+    el.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      pair[1]();
+    });
+  });
+})();
 
 Object.assign(window, { gateAccept, gateReject, gateCreate, gateToLogin, gateToRegister, gateToPwd, gateChangePwd, gateLogin, gateActivate, toggleUserMenu, logout, lockSession, unlockSession, copyMachineId, openActivateFromSettings, openOnboardingFromSettings, showGate, gateShow, refreshUserUI, updateTrialBanner, populateLicenseSettings, bootstrapGate, maybeShowOnboarding, showOnboarding, closeOnboarding, openFeedback, closeFeedback, submitFeedback, checkForUpdate, openUpdateModal, closeUpdateModal, startUpdateDownload, startUpdateInstall, refreshLicenseInfo, loadChangelog });
 

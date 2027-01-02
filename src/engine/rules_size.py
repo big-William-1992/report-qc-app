@@ -33,7 +33,7 @@ class SizeRulesMixin:
     def _r4_unit(self, ents) -> List[Finding]:
         out = []
         for e in [x for x in ents if x.label == "bad_unit"]:
-            out.append(Finding("R4-UNIT", "计量单位错误", "low",
+            out.append(Finding("R4-UNIT", "计量单位问题", "low",
                 f"检出非常规单位表示「{e.text}」（单位={e.canonical}）", e.text, (e.start, e.end)))
         return out
 
@@ -87,7 +87,7 @@ class SizeRulesMixin:
             # 数字/单位错字（2026-08-16 增强）：换算后最大径明显超出人体合理范围
             # （如结节写 30cm，多为 mm 误写为 cm），提示单位可能误写。
             if cm > 10.0:
-                out.append(Finding("R22-UNIT", "尺寸单位疑似误写", "low",
+                out.append(Finding("R4-UNIT", "尺寸单位疑似误写", "low",
                     f"测量最大径约 {cm:.1f}cm，超出常见病灶量级，疑为长度单位误写"
                     f"（mm 误写为 cm）或数值录入有误，请核对",
                     m.group(0), (-1, -1)))
@@ -145,12 +145,12 @@ class SizeRulesMixin:
                 v2cm = v2 if unit == "cm" else v2 / 10.0
                 cm = max(cm, v2cm)
             if qual in _QUAL_LARGE and cm < 1.0:
-                out.append(Finding("R22-QUAL", "定性-尺寸矛盾", "medium",
+                out.append(Finding("R22-SIZE", "定性-尺寸矛盾", "medium",
                     f"称「{qual}{term}」但测量最大径仅约 {cm:.1f}cm（<1cm），"
                     f"定性描述与测量尺寸矛盾，请核对描述或测量",
                     m.group(0), (-1, -1)))
             elif qual in _QUAL_SMALL and cm > 3.0:
-                out.append(Finding("R22-QUAL", "定性-尺寸矛盾", "medium",
+                out.append(Finding("R22-SIZE", "定性-尺寸矛盾", "medium",
                     f"称「{qual}{term}」但测量最大径达约 {cm:.1f}cm（>3cm），"
                     f"定性描述与测量尺寸矛盾，请核对描述或测量",
                     m.group(0), (-1, -1)))

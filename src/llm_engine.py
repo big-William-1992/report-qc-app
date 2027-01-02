@@ -63,41 +63,81 @@ QC_LLM_TIMEOUT = int(os.environ.get("QC_LLM_TIMEOUT", "30"))
 QC_LLM_MAX_RETRIES = int(os.environ.get("QC_LLM_MAX_RETRIES", "2"))
 QC_LLM_FALLBACK = os.environ.get("QC_LLM_FALLBACK", "1")  # "1"=LLM 失败时降级到规则引擎
 
+# 规则号白名单（2027-01-02 同步）：此前只写到 R22-UNIT，R24–R47 及合并后的现行
+# 规则号会被 parse_llm_findings 静默丢弃。现与 server/routes/route_qc.qc_rules_get
+# 的 40 条现行规则号对齐；合并/下线的旧号单独放兼容集合（旧模型输出仍可能出现）。
+CANONICAL_RULE_IDS = frozenset({
+    "R1-GENDER", "R2-LATERALITY", "R3-SCORE", "R4-UNIT",
+    "R5-CONSISTENCY", "R6-SITE", "R8-TYPO", "R9-CONFLICT",
+    "R10-TEMPLATE", "R12-SENTENCE", "R14-NATURE", "R14-COUNT",
+    "R15-NORMAL", "R15-PRESENCE", "R16-FOLLOWUP", "R17-PERREGION",
+    "R18-COVERAGE", "R19-HOMOPHONE", "R21-GENDER-SITE", "R22-SIZE",
+    "R22-SIZE-MISSING", "R23-TRADITIONAL", "R24-ADVICE", "R25-TEMPORAL",
+    "R26-CRITICAL", "R27-DENSITY", "R28-ENHANCEMENT", "R29-ADVICE-VAGUE",
+    "R30-COMPARE-DATE", "R31-IMP-ORDER", "R32-OPTION-COUNT", "R33-STAGING",
+    "R34-DIAG-IN-FINDINGS", "R36-SIZE-CONFLICT", "R38-FORMAT",
+    "R39-POSTOP-SITE", "R40-CLINICAL-INFO", "R41-TECH-DESC",
+    "R44-RADS", "R47-FLEISCHNER",
+})
+_LEGACY_COMPAT_RULE_IDS = frozenset({
+    # 更早版本存在过的规则号
+    "R7-INTERNAL", "R11-ABNORMAL", "R11-SIDE", "R11-GENDER",
+    "R14-NORMAL", "R14-SIDE", "R15-SIDE", "R19-WHITELIST",
+    "R20-TEMPLATE", "R21-GENDER",
+    # 2027-01-02 合并前的旧号（R22-UNIT/R37→R4-UNIT、R22-QUAL→R22-SIZE、
+    # R27-DEGREE-WORD/R43→R27-DENSITY、R28-ENHANCE-VAGUE/R35→R28-ENHANCEMENT、
+    # R42→R22-SIZE-MISSING、R46→R38-FORMAT、R44-RADS-MISSING/R45→R44-RADS）
+    "R22-UNIT", "R22-QUAL", "R27-DEGREE-WORD", "R28-ENHANCE-VAGUE",
+    "R35-ENHANCE-MISSING", "R37-MEASURE-MIXED", "R38-PUNCT-FORMAT",
+    "R42-SINGLE-DIAM", "R43-DENSITY-REF", "R44-RADS-MISSING",
+    "R45-RADS-ACTION", "R46-DUP-TEXT",
+})
+
 # ---------- Prompt 模板 ----------
 _SYSTEM_PROMPT = """你是放射科报告质控专家。检查报告质控缺陷，输出 JSON。
 
 ## 规则清单
 
-R1-GENDER 性别矛盾 — 描述与患者性别不符（如男性报告中出现"子宫"）
-R2-LATERALITY 侧别矛盾 — 左右描述混乱（如"右肺"与"左肺"混用无依据）
-R3-SCORE 评分缺失 — 应有评分但未给出（如 BI-RADS 分类）
-R4-UNIT 单位错误 — 测量值单位错误或缺失（mm/cm 混用）
-R5-CONSISTENCY 描述与结论矛盾 — 描述段与诊断印象互相矛盾
-R6-SITE 部位漏写 — 扫描范围内应描述但未提及的器官/部位
-R7-INTERNAL 内部逻辑矛盾 — 同一报告内自相矛盾（如"未见异常"但又描述病灶）
-R8-TYPO 错别字 — 明显错别字（如"费炎"→"肺炎"）
-R9-CONFLICT 互斥诊断 — 互斥诊断同时出现（如"良性"与"恶性"）
-R10-TEMPLATE 模板缺失 — 报告缺少必需段落（如缺"检查所见"或"诊断印象"）
-R11-ABNORMAL 异常描述模糊 — 异常发现描述不够具体（如仅"异常"无细节）
-R11-SIDE 侧别遗漏 — 双侧病变但只描述一侧
-R11-GENDER 性别相关异常 — 性别特异性发现缺失
-R12-SENTENCE 语句不规范 — 语句不通、用词不当、口语化
-R14-COUNT 数量描述矛盾 — 病灶数量前后不一致
-R14-NATURE 性质描述矛盾 — 病灶性质描述前后不一致
-R14-NORMAL 正常异常矛盾 — 同一部位既描述正常又描述异常
-R14-SIDE 侧别描述矛盾 — 侧别描述前后不一致
-R15-NORMAL 正常描述缺失 — 应提及的正常结构未提及
-R15-PRESENCE 存在性矛盾 — "有"与"无"对同一结构的描述矛盾
-R15-SIDE 侧别存在矛盾 — 侧别存在性描述矛盾
+R1-GENDER 性别矛盾 — 描述与患者性别不符
+R2-LATERALITY 左右侧混淆 — 左右描述混乱
+R3-SCORE 评分缺失 — 应有 RADS/评分分类但未给出
+R4-UNIT 计量单位问题 — 单位错误/混用/小数位不统一/尺寸单位疑似误写
+R5-CONSISTENCY 描述-结论矛盾 — 描述段与诊断印象矛盾
+R6-SITE 登记部位不符 — 正文与登记检查部位/侧别不符
+R8-TYPO 同音错别字 — 明显错别字
+R9-CONFLICT 自定义互斥冲突 — 互斥诊断同时出现
+R10-TEMPLATE 模板合规 — 缺少必需段落或段落顺序不符
+R12-SENTENCE 句内自相矛盾 — 同一句前后矛盾
+R14-NATURE 良恶性定性矛盾 — 良恶性描述前后矛盾
+R14-COUNT 病灶数量矛盾 — 病灶数量前后矛盾
+R15-NORMAL 段首正常段内阳性 — 段首说正常、段内描述阳性
+R15-PRESENCE 先见后无 — 前文有阳性、后文称未见
 R16-FOLLOWUP 随访缺失 — 阳性发现未给出随访/复查建议
-R17-PERREGION 逐部位比对 — 报告未覆盖所有相关解剖区域
-R18-COVERAGE 结构不完整 — 报告整体结构不完整（缺段落）
-R19-HOMOPHONE 同音错字 — 读音相近的错别字（如"部明显"→"不明显"）
-R19-WHITELIST 非标准词组 — 不在医学词表中的可疑片段
-R20-TEMPLATE 模板不规范 — 报告模板格式不规范
-R21-GENDER 性别相关部位 — 性别不相关的解剖部位出现在报告中
-R22-SIZE 病灶大小缺失 — 描述病灶但未给出具体大小
-R22-UNIT 病灶大小单位 — 病灶大小单位不规范
+R17-PERREGION 逐部位描述-结论矛盾 — 逐器官比对描述与结论
+R18-COVERAGE 部位器官漏写 — 登记部位应含器官未描述
+R19-HOMOPHONE 形近错字 — 同音/形近字误写
+R21-GENDER-SITE 性别-部位联动 — 性别与部位/器官冲突
+R22-SIZE 尺寸-术语/定性矛盾 — 病灶术语或定性词与实测尺寸矛盾
+R22-SIZE-MISSING 病灶尺寸不全 — 阳性病灶缺测量值或仅单径
+R23-TRADITIONAL 繁体字提示 — 出现繁体/异体字
+R24-ADVICE 建议强度矛盾 — 建议与结论/随访矛盾
+R25-TEMPORAL 时序方向矛盾 — 较前增大/缩小与结论矛盾
+R26-CRITICAL 危急值提示 — 危急征象需确认上报
+R27-DENSITY 密度/信号描述不规范 — 程度用词不规范或缺参照组织
+R28-ENHANCEMENT 强化描述不规范 — 模糊强化词或增强未见强化描述
+R29-ADVICE-VAGUE 建议空泛 — 「建议结合临床」类空泛建议
+R30-COMPARE-DATE 对比时间缺失 — 提及较前/既往对比但未写时间
+R31-IMP-ORDER 结论排序不当 — 阴性条目排在阳性结论之前
+R32-OPTION-COUNT 可能性诊断过多 — 同一病灶可能性诊断超过三个
+R33-STAGING 肿瘤未分期 — 恶性肿瘤未给影像学分期
+R34-DIAG-IN-FINDINGS 所见段写诊断术语 — 所见段使用疾病诊断名称
+R36-SIZE-CONFLICT 结论尺寸不一致 — 结论与所见测量值不一致
+R38-FORMAT 文本格式/重复 — 重复标点、括号不成对、重复句段
+R39-POSTOP-SITE 术后改变未写部位 — 术后改变未说明解剖部位/术式
+R40-CLINICAL-INFO 缺临床资料 — 缺临床资料/检查目的
+R41-TECH-DESC 检查技术描述过简 — 检查技术段内容过简
+R44-RADS RADS 规范 — 阳性缺 PI-RADS/BI-RADS，或分类与处置/随访不一致
+R47-FLEISCHNER 肺结节随访间隔不符 — 实性结节 ≥8mm 随访间隔不符 Fleischner 2017
 
 ## 输出格式
 
@@ -230,16 +270,7 @@ def _parse_findings(raw: str) -> Optional[List[Finding]]:
         return None
 
     result = []
-    ALLOWED_RULE_IDS = {
-        "R1-GENDER", "R2-LATERALITY", "R3-SCORE", "R4-UNIT",
-        "R5-CONSISTENCY", "R6-SITE", "R7-INTERNAL", "R8-TYPO",
-        "R9-CONFLICT", "R10-TEMPLATE", "R11-ABNORMAL", "R11-SIDE",
-        "R11-GENDER", "R12-SENTENCE", "R14-COUNT", "R14-NATURE",
-        "R14-NORMAL", "R14-SIDE", "R15-NORMAL", "R15-PRESENCE",
-        "R15-SIDE", "R16-FOLLOWUP", "R17-PERREGION", "R18-COVERAGE",
-        "R19-HOMOPHONE", "R19-WHITELIST", "R20-TEMPLATE",
-        "R21-GENDER", "R22-SIZE", "R22-UNIT",
-    }
+    ALLOWED_RULE_IDS = set(CANONICAL_RULE_IDS) | _LEGACY_COMPAT_RULE_IDS
     ALLOWED_ERROR_TYPES = {"矛盾", "漏写", "误写", "错误", "不规范", "随访",
                            "不一致", "重复", "歧义", "模板缺失", "模糊", "缺陷"}
 

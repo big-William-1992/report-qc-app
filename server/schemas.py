@@ -24,6 +24,7 @@ class FindingOut(BaseModel):
     span: list = [-1, -1]
     suggestion: str = ""
     explain: List[str] = []
+    basis: str = ""
 
 
 class CheckReq(BaseModel):
@@ -59,6 +60,9 @@ class AccountCreate(BaseModel):
     emp_id: str
     password: str
     name: str = ""
+    # 2027-01-02 添加用户界面：可选角色 / 所属科室（不传时保持 doctor / 无科室）
+    role: str = "doctor"
+    dept_id: Optional[int] = None
 
 
 class RegisterReq(BaseModel):
@@ -89,6 +93,9 @@ class SampleCreate(BaseModel):
     # RIS 报告医师标识（工号或姓名）：服务端解析后决定归属，客户端不能直接指定
     # 归属到别人名下——user_id 的兜底口径保持 2026-08-18 的收紧策略不变。
     report_doctor: Optional[str] = None
+    # 2027-01-02：录入来源与 OCR 整体置信度（可追溯，避免 OCR 错字混入被当成报告错误）
+    source: str = ""
+    ocr_confidence: Optional[float] = None
 
 
 class OCRB64(BaseModel):

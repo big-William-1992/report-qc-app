@@ -30,6 +30,7 @@ _pull_symbols("models", "textsplit", "lexicon_region", "claims",
               "config_store", "ner", "scoring", "meta_extract")
 
 from typo_lexicon import TYPO_MAP_DEFAULT  # noqa: F401
+from .rule_sources import DEFAULT_STANDARD_TERMS  # noqa: F401
 try:
     import app_paths
 except ImportError:  # 兼容包式导入
@@ -139,7 +140,15 @@ def default_rules_config() -> dict:
             "ignores": [], "template": dict(DEFAULT_TEMPLATE),
             "enable_r19": True, "r19_sensitivity": "medium",
             "r19_safe_words": list(R19_SAFE_WORDS),
-            "disabled_typos": [], "require_lesion_size": False}
+            "disabled_typos": [], "require_lesion_size": False,
+            # R27–R34 标准规范类规则（2027-01-02）：总开关 + 规范词表（DB11/T 2505 等）
+            "enable_standard_rules": True,
+            "standard_terms": {k: list(v) for k, v in DEFAULT_STANDARD_TERMS.items()},
+            # R35–R47 指南/规范类（2027-01-02 第二批）中默认关闭的四条（误报敏感）
+            "enable_r40_clinical_info": False,
+            "enable_r42_single_diameter": False,
+            "enable_r43_density_ref": False,
+            "enable_r47_fleischner": False}
 
 
 def load_rules_config(path: str = RULES_CONFIG_PATH) -> dict:
@@ -169,6 +178,21 @@ def load_rules_config(path: str = RULES_CONFIG_PATH) -> dict:
         cfg.setdefault("require_lesion_size", False)
         # 启用/停用单条错字：disabled_typos 为「停用的错词」列表（P0 词库可视化管理）
         cfg.setdefault("disabled_typos", [])
+        # R27–R34 标准规范类规则（2027-01-02）：老配置补齐开关 + 词表（按 key 合并默认值，
+        # 用户已改过的列表保留；仅缺键/类型不对时用出厂默认）。
+        cfg.setdefault("enable_standard_rules", True)
+        _std = cfg.get("standard_terms")
+        if not isinstance(_std, dict):
+            _std = {}
+        for _k, _v in DEFAULT_STANDARD_TERMS.items():
+            if not isinstance(_std.get(_k), list):
+                _std[_k] = list(_v)
+        cfg["standard_terms"] = _std
+        # R35–R47 默认关闭的 4 条（enable_* 开关）：老配置自动补齐为 False
+        cfg.setdefault("enable_r40_clinical_info", False)
+        cfg.setdefault("enable_r42_single_diameter", False)
+        cfg.setdefault("enable_r43_density_ref", False)
+        cfg.setdefault("enable_r47_fleischner", False)
         # typos 升级合并：默认错字表的新增词自动并入（用户自定义映射优先保留），
         # 避免老用户升级后缺失新版本内置的错字识别能力。
         _u_typos = cfg.get("typos") or {}

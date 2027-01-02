@@ -35,6 +35,10 @@ def rule_finding_to_dict(f: Any) -> Dict[str, Any]:
         "confidence": 1.0,
         "status": "rule",
         "dual_confirmed": False,
+        # 规则依据与解释（2027-01-02）：融合通道也保留，界面/导出可显示「依据」
+        "suggestion": getattr(f, "suggestion", ""),
+        "explain": list(getattr(f, "explain", []) or []),
+        "basis": getattr(f, "basis", ""),
     }
 
 

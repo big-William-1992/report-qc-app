@@ -57,8 +57,11 @@ async def ocr_upload(file: UploadFile = File(...), emp: str = Depends(require_em
     # 推理串行（2026-08-18）：RapidOCR 单次峰值约 610MB，与 /screen/ocr 共用
     # OCR_LOCK，避免并发推理在同一实例上内存叠加导致医院低配桌面 OOM。
     with OCR_LOCK:
-        text = ocr_provider.ocr_image(img)
-    return _envelope(True, "OK", {"text": text})
+        det = ocr_provider.ocr_image_detailed(img)
+    return _envelope(True, "OK", {
+        "text": det.get("text") or "",
+        "confidence": det.get("confidence") or {},
+    })
 
 
 @router.post("/api/v1/ocr/base64")
@@ -77,8 +80,11 @@ def ocr_base64(req: OCRB64, emp: str = Depends(require_emp_local),
     except Exception as e:
         raise HTTPException(400, f"图片解析失败：{e}")
     with OCR_LOCK:
-        text = ocr_provider.ocr_image(img)
-    return _envelope(True, "OK", {"text": text})
+        det = ocr_provider.ocr_image_detailed(img)
+    return _envelope(True, "OK", {
+        "text": det.get("text") or "",
+        "confidence": det.get("confidence") or {},
+    })
 
 
 @router.post("/api/v1/ocr/meta")

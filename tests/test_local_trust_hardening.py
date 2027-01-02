@@ -121,3 +121,22 @@ def test_local_trust_helper_matrix():
     assert security.local_trust_allowed(_Req("127.0.0.1", {"x-real-ip": "1.2.3.4"})) is False
     assert security.local_trust_allowed(_Req("127.0.0.1", {"forwarded": "for=1.2.3.4"})) is False
     assert security.local_trust_allowed(_Req("10.1.1.1", {})) is False
+
+
+def test_account_create_rejects_x_emp_id_through_proxy():
+    """2027-01-02：添加用户接口曾漏用 local_trust_allowed —— 反代同机部署时
+    带 X-Emp-Id: <管理员工号> 即可免令牌创建任意管理员账号（已复现并修复）。"""
+    c = _client()
+    r = c.post("/api/v1/accounts", json={
+        "emp_id": "proxy_hacker", "password": "Passw0rd9", "name": "x", "role": "admin"},
+        headers={"X-Emp-Id": _EMP, "X-Forwarded-For": "10.1.2.3"})
+    assert r.status_code == 401, f"反代请求不得用 X-Emp-Id 创建账号：{r.status_code} {r.text}"
+
+
+def test_account_create_rejects_x_emp_id_when_local_trust_disabled(monkeypatch):
+    monkeypatch.setenv("QC_LOCAL_TRUST", "0")
+    c = _client()
+    r = c.post("/api/v1/accounts", json={
+        "emp_id": "local_off_hacker", "password": "Passw0rd9", "name": "x"},
+        headers={"X-Emp-Id": _EMP})
+    assert r.status_code == 401, f"QC_LOCAL_TRUST=0 时不应接受 X-Emp-Id：{r.status_code}"

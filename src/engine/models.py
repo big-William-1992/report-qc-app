@@ -46,6 +46,7 @@ class Finding:
     span: tuple = (-1, -1)
     suggestion: str = ""   # 可自动修正的建议值（仅 R8 错别字填充）
     explain: List[str] = field(default_factory=list)  # 告警解释：判定依据/证据/建议动作
+    basis: str = ""    # 规则依据（标准/文献条款，例：DB11/T 2505-2025 7.5.4(c)；见 rule_sources.RULE_BASIS）
 
 
 

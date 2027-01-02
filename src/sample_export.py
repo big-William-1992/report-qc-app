@@ -203,13 +203,14 @@ def _write_docx(rows: list, out_path: str, single: bool = False) -> None:
         if not findings:
             body.append(_docx_para("✓ 未检出问题", size=20))
         else:
-            body.append(_docx_table_row(["级别", "类型", "问题描述", "建议修正"], header=True))
+            body.append(_docx_table_row(["级别", "类型", "问题描述", "建议修正", "依据"], header=True))
             for f in findings:
                 body.append(_docx_table_row([
                     sev_cn.get(f.get("severity", ""), f.get("severity", "—")),
                     f.get("error_type", "—"),
                     f.get("message", "—"),
                     f.get("suggestion") or "需人工确认",
+                    f.get("basis") or "—",
                 ]))
         body.append(_docx_para("", size=8))
         body.append(_docx_para("三、多维评分", bold=True, size=24, color="1F4E79"))
@@ -336,13 +337,14 @@ def _write_pdf(rows: list, out_path: str, single: bool = False) -> None:
         if not findings:
             story.append(Paragraph("✓ 未检出问题", body))
         else:
-            data = [["级别", "类型", "问题描述", "建议修正"]]
+            data = [["级别", "类型", "问题描述", "建议修正", "依据"]]
             for f in findings:
                 data.append([sev_cn.get(f.get("severity", ""), f.get("severity", "—")),
                              f.get("error_type", "—"),
                              (f.get("message", "") or "").replace("\n", "<br/>"),
-                             (f.get("suggestion") or "需人工确认").replace("\n", "<br/>")])
-            t = Table(data, colWidths=[14 * mm, 26 * mm, 70 * mm, 50 * mm])
+                             (f.get("suggestion") or "需人工确认").replace("\n", "<br/>"),
+                             (f.get("basis") or "—").replace("\n", "<br/>")])
+            t = Table(data, colWidths=[13 * mm, 20 * mm, 56 * mm, 38 * mm, 39 * mm])
             t.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E8EDF5")),
                 ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#B8C4D8")),

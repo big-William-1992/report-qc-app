@@ -126,7 +126,7 @@ def qc_rules_get():
         {"rule_id": "R1-GENDER",      "name": "性别矛盾",         "category": "准确性", "severity": "high",    "enabled": True},
         {"rule_id": "R2-LATERALITY",  "name": "左右侧混淆",       "category": "准确性", "severity": "high",    "enabled": True},
         {"rule_id": "R3-SCORE",       "name": "评分缺失",         "category": "规范性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R4-UNIT",        "name": "计量单位错误",     "category": "准确性", "severity": "low",     "enabled": True},
+        {"rule_id": "R4-UNIT",        "name": "计量单位问题",     "category": "准确性", "extra_categories": ["规范性"], "severity": "low",     "enabled": True},
         {"rule_id": "R5-CONSISTENCY", "name": "描述-结论矛盾",    "category": "准确性", "severity": "high",    "enabled": True},
         {"rule_id": "R6-SITE",        "name": "登记部位不符",     "category": "完整性", "severity": "high",    "enabled": True},
         {"rule_id": "R8-TYPO",        "name": "同音错别字",       "category": "准确性", "severity": "medium",  "enabled": True},
@@ -142,14 +142,90 @@ def qc_rules_get():
         {"rule_id": "R18-COVERAGE",   "name": "部位器官漏写",     "category": "完整性", "severity": "medium",  "enabled": True},
         {"rule_id": "R19-HOMOPHONE",  "name": "形近错字",         "category": "准确性", "severity": "low",     "enabled": True},
         {"rule_id": "R21-GENDER-SITE","name": "性别-部位联动",    "category": "规范性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R22-SIZE",       "name": "尺寸-术语一致性",  "category": "规范性", "severity": "medium",  "enabled": True},
-        {"rule_id": "R22-UNIT",       "name": "尺寸单位规范",     "category": "规范性", "severity": "low",     "enabled": True},
-        # R22-SIZE-MISSING 默认关（engine require_lesion_size 缺省 False），与引擎口径一致
-        {"rule_id": "R22-SIZE-MISSING", "name": "病灶缺尺寸",     "category": "完整性", "severity": "low",     "enabled": False},
+        {"rule_id": "R22-SIZE",       "name": "尺寸-术语/定性矛盾", "category": "规范性", "extra_categories": ["准确性"], "severity": "medium",  "enabled": True},
+        # R22-SIZE-MISSING 默认关（缺尺寸 require_lesion_size 与单径 enable_r42_single_diameter 两个开关，缺省均 False）
+        {"rule_id": "R22-SIZE-MISSING", "name": "病灶尺寸不全（缺尺寸/单径）", "category": "完整性", "severity": "low", "enabled": False},
         {"rule_id": "R23-TRADITIONAL",  "name": "繁体字提示",     "category": "规范性", "severity": "low",     "enabled": True},
         {"rule_id": "R24-ADVICE",       "name": "建议强度矛盾",   "category": "准确性", "severity": "high",    "enabled": True},
         {"rule_id": "R25-TEMPORAL",     "name": "时序方向矛盾",   "category": "准确性", "severity": "medium",  "enabled": True},
+        {"rule_id": "R26-CRITICAL",     "name": "危急值提示",     "category": "及时性", "severity": "high",    "enabled": True},
+        # 标准规范类（R27–R34，2027-01-02 新增，依据 DB11/T 2505—2025 / 2024 国家质控指标 / RCR 2025 / Sci Rep 2026）
+        {"rule_id": "R27-DENSITY",           "name": "密度/信号描述不规范", "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R28-ENHANCEMENT",        "name": "强化描述不规范",   "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R29-ADVICE-VAGUE",     "name": "建议空泛",         "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R30-COMPARE-DATE",     "name": "对比时间缺失",     "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R31-IMP-ORDER",        "name": "结论排序不当",     "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R32-OPTION-COUNT",     "name": "可能性诊断过多",   "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R33-STAGING",          "name": "肿瘤未分期",       "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R34-DIAG-IN-FINDINGS", "name": "所见段写诊断术语", "category": "规范性", "severity": "low", "enabled": True},
+        # 指南/规范类（R35–R47，2027-01-02 第二批）：增强描述/尺寸/格式/RADS/随访
+        # 2027-01-02 合并：R35→R28-ENHANCEMENT、R37/R22-UNIT→R4-UNIT、R46→R38-FORMAT、R42→R22-SIZE-MISSING
+        {"rule_id": "R36-SIZE-CONFLICT",   "name": "结论尺寸不一致",   "category": "准确性", "severity": "low", "enabled": True},
+        {"rule_id": "R38-FORMAT",          "name": "文本格式/重复",    "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R39-POSTOP-SITE",     "name": "术后改变未写部位", "category": "规范性", "severity": "low", "enabled": True},
+        {"rule_id": "R40-CLINICAL-INFO",   "name": "缺临床资料",       "category": "完整性", "severity": "low", "enabled": False},
+        {"rule_id": "R41-TECH-DESC",       "name": "检查技术描述过简", "category": "完整性", "severity": "low", "enabled": True},
+        {"rule_id": "R44-RADS",            "name": "RADS 规范（分级/处置/随访）", "category": "完整性", "extra_categories": ["准确性"], "severity": "low", "enabled": True},
+        {"rule_id": "R47-FLEISCHNER",      "name": "肺结节随访间隔不符", "category": "规范性", "severity": "low", "enabled": False},
     ]
+    # 逐条补「依据」字段（标准/文献条款）：规则维护页与 /api/v1/qc/rules 客户端直接展示
+    try:
+        from engine.rule_sources import RULE_BASIS
+        for _r in rule_meta:
+            _r["basis"] = RULE_BASIS.get(_r["rule_id"], "")
+    except Exception:  # silent-except-ok: 依据映射缺失不应阻断规则元信息列表返回
+        pass
+    # 2027-01-02：启用状态/子开关改为按实时规则配置计算（此前 enabled/configurable
+    # 是写死的静态值，规则页会把默认关闭的规则显示为「内置/启用」；合并后的规则
+    # R27-DENSITY / R22-SIZE-MISSING 还各带独立子开关，需要一并告诉前端）。
+    try:
+        _cfg = engine.load_rules_config()
+    except Exception:  # silent-except-ok: 读配置失败时退回静态元信息，规则页仍可打开
+        _cfg = {}
+
+    def _on(key: str, default: bool = False) -> bool:
+        return bool(_cfg.get(key, default))
+
+    _std_on = _on("enable_standard_rules", True)
+    _std_ids = {
+        "R27-DENSITY", "R28-ENHANCEMENT", "R29-ADVICE-VAGUE", "R30-COMPARE-DATE",
+        "R31-IMP-ORDER", "R32-OPTION-COUNT", "R33-STAGING", "R34-DIAG-IN-FINDINGS",
+        "R36-SIZE-CONFLICT", "R38-FORMAT", "R39-POSTOP-SITE", "R40-CLINICAL-INFO",
+        "R41-TECH-DESC", "R44-RADS", "R47-FLEISCHNER",
+    }
+    _whole_switch = {
+        "R16-FOLLOWUP": ("enable_r16",),
+        "R19-HOMOPHONE": ("enable_r19",),
+        "R22-SIZE-MISSING": ("require_lesion_size", "enable_r42_single_diameter"),
+        "R40-CLINICAL-INFO": ("enable_r40_clinical_info",),
+        "R47-FLEISCHNER": ("enable_r47_fleischner",),
+    }
+    for _r in rule_meta:
+        _rid = _r["rule_id"]
+        _keys = _whole_switch.get(_rid)
+        if _rid in _std_ids:
+            if _keys:   # R40/R47 受总开关 + 各自开关双重控制
+                _r["configurable"] = True
+                _r["enabled"] = _std_on and any(_on(k) for k in _keys)
+            else:
+                _r["enabled"] = _std_on
+        elif _keys:
+            _r["configurable"] = True
+            _r["enabled"] = any(_on(k) for k in _keys)
+        if _rid == "R27-DENSITY":
+            # 合并自原 R43 的「密度/信号缺参照」默认关闭（子开关 enable_r43_density_ref）
+            _r["sub_switches"] = [{
+                "key": "enable_r43_density_ref",
+                "label": "密度/信号缺参照（原 R43）",
+                "enabled": bool(_std_on and _on("enable_r43_density_ref")),
+            }]
+        elif _rid == "R22-SIZE-MISSING":
+            _r["sub_switches"] = [
+                {"key": "require_lesion_size", "label": "病灶缺尺寸",
+                 "enabled": _on("require_lesion_size")},
+                {"key": "enable_r42_single_diameter", "label": "病灶单径测量（原 R42）",
+                 "enabled": _on("enable_r42_single_diameter")},
+            ]
     return _envelope(True, "OK", rule_meta)
 
 

@@ -1,11 +1,34 @@
 import { toast, apiFetch, escapeHtml, confirmAction, topModalOverlay, APP_SETTINGS, AUTH, fmtShortcut, comboFromEvent, comboEquals } from "./core.js";
 
 // ==================== 系统设置（真实持久化） ====================
+// 默认快捷键（与 core.js APP_SETTINGS.shortcuts 初始值一致）：用于「已保存的
+// 旧配置缺某个新动作」时兜底——2027-01-01 新增设置页 paste_split 行后，
+// 老用户的 shortcuts 里没有这个 key，浅合并会被显示成「未设置」。
+const _DEFAULT_SHORTCUTS = {
+  run_qc:       { mods: ['ctrl'], key: 'Enter' },
+  save_sample:  { mods: ['ctrl'], key: 's' },
+  paste_split:  { mods: ['ctrl', 'shift'], key: 'v' },
+  ocr_capture:  { mods: ['ctrl', 'shift'], key: 'o' },
+  toggle_theme: { mods: ['ctrl'], key: 't' },
+};
+
+function _mergeShortcutDefaults(saved) {
+  const out = {};
+  for (const k in _DEFAULT_SHORTCUTS) out[k] = { ..._DEFAULT_SHORTCUTS[k] };
+  for (const k in (saved || {})) out[k] = saved[k];
+  return out;
+}
+
 async function loadSettings(applyUI = true) {
   try {
     const res = await apiFetch('/api/v1/settings');
     const data = await res.json();
-    if (data.ok) Object.assign(APP_SETTINGS, data.data || {});
+    if (data.ok) {
+      const payload = data.data || {};
+      // shortcuts 单独做「默认值 + 已保存」合并，不能浅覆盖（会丢新动作的默认键）
+      payload.shortcuts = _mergeShortcutDefaults(payload.shortcuts);
+      Object.assign(APP_SETTINGS, payload);
+    }
   } catch (e) { /* 离线兜底：沿用默认值 */ }
   if (applyUI) {
     // 工号与默认模态回填到质控页
@@ -25,6 +48,7 @@ async function loadSettings(applyUI = true) {
         && APP_SETTINGS.shortcuts) {
       window.pywebview.api.applyGlobalHotkeys(APP_SETTINGS.shortcuts).catch(function () {});
     }
+    refreshHotkeyHint(true);   // 后台热键未授权时启动提示一次（不打断窗口内快捷键）
     // 剪贴板监听：桌面壳的 _CLIP_WATCH 是进程内变量，默认 False，重启即丢。
     // 必须在这里把持久化到 web_settings.json 的 clip_watch 推回桌面壳，
     // 否则「勾选一次永久记住」不成立——每次启动都得重新勾（原实现即如此）。
@@ -58,6 +82,7 @@ function openSettings() {
   if (clipFocusEl) clipFocusEl.checked = !!s.clip_watch_focus;
   syncClipWatchUI();           // 同步桌面壳「监听剪贴板」开关状态
   renderShortcuts();
+  refreshHotkeyHint(false);    // 快捷键区：后台热键未授权时给出原因
   populateLicenseSettings();   // 填授权状态 + 机器码
   if (typeof refreshLicenseInfo === 'function') refreshLicenseInfo();
   if (typeof loadChangelog === 'function') loadChangelog();
@@ -194,13 +219,36 @@ function renderShortcuts() {
   for (const action in SHORTCUT_ACTIONS) _renderShortcutRow(action);
 }
 
+// 后台热键是否真的生效：桌面壳里问主进程（pynput 是否安装 + macOS 是否已获
+// 辅助功能/输入监控授权）。未授权时 pynput 会「注册成功却收不到任何按键」，
+// 不提示的话用户只会觉得「自定义快捷键没用」。浏览器里没有该桥，不显示提示。
+let _hotkeyWarned = false;
+async function refreshHotkeyHint(notify) {
+  const el = document.getElementById('setHotkeyHint');
+  const bridge = window.pywebview && window.pywebview.api;
+  if (!bridge || !bridge.globalHotkeyStatus) {
+    if (el) el.style.display = 'none';
+    return;
+  }
+  try {
+    const st = await bridge.globalHotkeyStatus();
+    const ok = !!(st && st.available && st.trusted);
+    if (el) {
+      if (ok || !st.reason) { el.style.display = 'none'; el.textContent = ''; }
+      else { el.textContent = st.reason; el.style.display = 'block'; }
+    }
+    if (!ok && notify && !_hotkeyWarned) {
+      _hotkeyWarned = true;
+      toast(st.short || st.reason || '后台快捷键当前不可用', 'warn');
+    }
+  } catch (e) {
+    if (el) el.style.display = 'none';
+  }
+}
+window.addEventListener('pywebviewready', function () { refreshHotkeyHint(true); });
+
 function resetShortcuts() {
-  APP_SETTINGS.shortcuts = {
-    run_qc:       { mods: ['ctrl'], key: 'Enter' },
-    save_sample:  { mods: ['ctrl'], key: 's' },
-    ocr_capture:  { mods: ['ctrl', 'shift'], key: 'o' },
-    toggle_theme: { mods: ['ctrl'], key: 't' },
-  };
+  APP_SETTINGS.shortcuts = _mergeShortcutDefaults({});
   renderShortcuts();
   toast('快捷键已恢复默认（保存后生效）', 'info');
 }
@@ -259,6 +307,7 @@ async function saveSettings() {
     if (window.pywebview && window.pywebview.api && window.pywebview.api.applyGlobalHotkeys) {
       window.pywebview.api.applyGlobalHotkeys(payload.shortcuts || {}).catch(function () {});
     }
+    refreshHotkeyHint(false);
     closeSettings();
     toast('设置已保存并生效', 'success');
   } catch (e) { toast('保存设置失败: ' + e.message, 'error'); }
@@ -279,9 +328,16 @@ const SHORTCUT_ACTIONS = {
 
 let _capturingShortcut = null;   // 设置页“按下新快捷键”捕获中
 
+// 修饰键本身（Control/Shift/Alt/Meta）的 keydown 不是组合键的「主键」。
+// 此前没有过滤：点「重绑」后按下 Ctrl+Shift+R，按下 Ctrl 的瞬间就被捕获成
+// {mods:['ctrl'], key:'Control'}（显示 Ctrl+Control），新组合键永远等不到，
+// 用户看到的就是「重绑完全没用 / 快捷键自定义没了」（2027-01-01 修复）。
+const _MODIFIER_KEYS = { Control: 1, Shift: 1, Alt: 1, Meta: 1, AltGraph: 1, OS: 1 };
+
 document.addEventListener('keydown', function(e) {
   // 设置页正在捕获：记录组合键并写回该动作，不触发业务动作
   if (_capturingShortcut) {
+    if (_MODIFIER_KEYS[e.key]) { e.preventDefault(); return; }   // 等主键按下
     e.preventDefault();
     if (e.key === 'Escape') { _cancelCapture(); return; }
     const sc = comboFromEvent(e);
@@ -345,4 +401,27 @@ function _renderShortcutRow(action) {
   if (cell) cell.textContent = fmtShortcut((APP_SETTINGS.shortcuts || {})[action]);
 }
 
-Object.assign(window, { openSettings, closeSettings, saveSettings, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints, loadBackupStatus, runBackupNow, restoreBackup, previewRetention, runRetentionCleanup });
+// 快捷键设置页（独立页面，2027-01-02）：只提交 shortcuts 一个键，
+// 不碰系统设置里其它表单字段（那个模态没打开时字段是空的，整包提交会写坏配置）。
+async function saveShortcutsPage() {
+  try {
+    const res = await apiFetch('/api/v1/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shortcuts: APP_SETTINGS.shortcuts || {} })
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.message || '保存失败');
+    const saved = (data.data || {}).shortcuts;
+    APP_SETTINGS.shortcuts = _mergeShortcutDefaults(saved || APP_SETTINGS.shortcuts);
+    renderShortcuts();
+    updateShortcutHints();
+    // 同步到桌面壳全局后台热键（窗口不在前台时也能用新组合）
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.applyGlobalHotkeys) {
+      window.pywebview.api.applyGlobalHotkeys(APP_SETTINGS.shortcuts).catch(function () {});
+    }
+    refreshHotkeyHint(false);
+    toast('快捷键已保存并生效', 'success');
+  } catch (e) { toast('保存快捷键失败: ' + e.message, 'error'); }
+}
+
+Object.assign(window, { openSettings, closeSettings, saveSettings, saveShortcutsPage, resetShortcuts, _startCapture, loadSettings, renderShortcuts, updateShortcutHints, loadBackupStatus, runBackupNow, restoreBackup, previewRetention, runRetentionCleanup });

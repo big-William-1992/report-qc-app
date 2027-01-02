@@ -67,13 +67,13 @@ class TestR19SafeWords:
 # ---------------------------------------------------------------------------
 class TestR22Qualitative:
     def test_r22_qual_huge_nodule_small(self):
-        # 巨大结节 但 <1cm → R22-QUAL
-        assert _has("检查所见：右肺上叶见一巨大结节，直径约0.6cm。\n诊断印象：右肺结节。", "R22-QUAL")
+        # 巨大结节 但 <1cm → R22-SIZE
+        assert _has("检查所见：右肺上叶见一巨大结节，直径约0.6cm。\n诊断印象：右肺结节。", "R22-SIZE")
 
     def test_r22_qual_tiny_mass_large(self):
-        # 微小占位 但 >3cm → R22-QUAL
-        assert _has("检查所见：肝左叶见一微小占位，大小约4.2×3.1cm。\n诊断印象：肝占位。", "R22-QUAL")
+        # 微小占位 但 >3cm → R22-SIZE
+        assert _has("检查所见：肝左叶见一微小占位，大小约4.2×3.1cm。\n诊断印象：肝占位。", "R22-SIZE")
 
     def test_r22_qual_clean_no_fp(self):
-        # 巨大肿块 5cm，描述与尺寸一致 → 不误报 R22-QUAL
-        assert not _has("检查所见：右肺上叶见一巨大肿块，大小约5.0cm。\n诊断印象：右肺肿块。", "R22-QUAL")
+        # 巨大肿块 5cm，描述与尺寸一致 → 不误报 R22-SIZE
+        assert not _has("检查所见：右肺上叶见一巨大肿块，大小约5.0cm。\n诊断印象：右肺肿块。", "R22-SIZE")

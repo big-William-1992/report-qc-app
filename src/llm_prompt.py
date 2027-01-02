@@ -12,7 +12,7 @@ RULE_TAXONOMY = """既有确定性规则引擎已覆盖的硬错误类型（LLM 
 - 患者基本信息：性别矛盾(R1-GENDER)、性别-部位联动(R21-GENDER-SITE)
 - 部位/方位：左右侧混淆(R2-LATERALITY)、登记部位不符(R6-SITE)、部位器官漏写(R18-COVERAGE)
 - 评分系统：TI-RADS/LU-RADS 等缺失/错误(R3-SCORE)
-- 单位与尺寸：计量单位错误(R4-UNIT)、尺寸单位规范(R22-UNIT)、病灶缺尺寸(R22-SIZE-MISSING)、定性-尺寸矛盾(R22-SIZE/R22-QUAL)
+- 单位与尺寸：计量单位问题(R4-UNIT，含单位混用/小数位/疑似误写)、病灶尺寸不全(R22-SIZE-MISSING：缺尺寸或仅单径)、尺寸-术语/定性矛盾(R22-SIZE)
 - 描述-结论一致性：描述-结论矛盾(R5-CONSISTENCY)、逐部位矛盾(R17-PERREGION)、良恶性定性矛盾(R14-NATURE)、数量矛盾(R14-COUNT)、段首正常段内阳性(R15-NORMAL)、先见后无(R15-PRESENCE)
 - 句内逻辑：句内自相矛盾含男女器官混用(R12-SENTENCE，原 R7 已并入)、自定义互斥冲突(R9-CONFLICT)
 - 定性与处置/随访对比：定性良性却建议强处置(R24-ADVICE)、同报告时序方向矛盾(R25-TEMPORAL)
@@ -31,7 +31,7 @@ SYSTEM_PROMPT = """你是一名资深放射科质控专家，负责审核放射�
 输出要求：
 1. 仅输出一个 JSON 数组，不要包含任何解释性文字或 markdown 代码块标记。
 2. 数组每个元素是一个对象，字段如下：
-   - error_type: 必须来自【错误分类法】的标准代码，如 "R2-LATERALITY"、"R5-CONSISTENCY"、"R1-GENDER"、"R8-TYPO"、"R22-QUAL"、"L1-OTHER"
+   - error_type: 必须来自【错误分类法】的标准代码，如 "R2-LATERALITY"、"R5-CONSISTENCY"、"R1-GENDER"、"R8-TYPO"、"R22-SIZE"、"L1-OTHER"
    - location: 问题所在的报告片段原文（引号截取，便于定位）
    - severity: "high" | "medium" | "low"
    - confidence: 0~1 之间的浮点数，表示你对该问题的把握
